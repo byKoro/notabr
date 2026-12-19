@@ -34,6 +34,8 @@ jobs:
         env:
           # vazio quando há domínio próprio; "/nome-do-repo" caso contrário
           NEXT_PUBLIC_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          # endereço completo do site, usado na imagem de prévia dos links
+          NEXT_PUBLIC_SITE_URL: ${{ steps.pages.outputs.base_url }}
 
       - uses: actions/upload-pages-artifact@v3
         with:
