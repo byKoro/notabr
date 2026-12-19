@@ -58,6 +58,10 @@ src/components/brazil-map.tsx  mapa interativo + legenda
 src/components/state-panel.tsx resumo, Moradores vs Visitantes, distribuição 1–10, feed
 src/components/review-form.tsx formulário (Dialog no desktop / Drawer no mobile)
 src/components/ranking-table.tsx ranking ordenável
+src/app/estado/[uf]/page.tsx   página de cada estado (/estado/sp/) com título, descrição e prévia própria
+src/app/estado/[uf]/og.png/    imagem de prévia por estado, gerada no build
+src/components/state-page.tsx  conteúdo da página do estado
+src/app/sitemap.ts, robots.ts  sitemap.xml com as 28 páginas e robots.txt
 ```
 
 ## Dados
