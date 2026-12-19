@@ -1,11 +1,27 @@
 import { useSyncExternalStore } from "react";
 import type { UF } from "./states";
 
-// Uma avaliação por estado por dia (horário de Brasília). Quem manda é a função
-// submit-review, que confere um hash do IP no banco; isto aqui só lembra, no
-// navegador, os estados já avaliados hoje para avisar antes de a pessoa enviar.
+// Uma avaliação por estado por dia (horário de Brasília), por aparelho. Cada
+// navegador ganha um código aleatório (deviceId) que vai junto da avaliação; a
+// função submit-review confere no banco se esse aparelho já avaliou o estado hoje.
+// A lista abaixo só lembra os estados já avaliados para avisar antes do envio.
 
 const KEY = "notabr:avaliados";
+const DEVICE_KEY = "notabr:aparelho";
+
+/** Código aleatório deste aparelho, criado na primeira avaliação. */
+export function deviceId(): string | null {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
 const EVENT = "notabr:avaliados";
 
 /** Data de hoje em Brasília, no formato AAAA-MM-DD. */

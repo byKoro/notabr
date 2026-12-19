@@ -12,7 +12,7 @@ import {
 } from "@/lib/reviews";
 import { UFS, isUF, type UF } from "@/lib/states";
 import { supabase } from "@/lib/supabase";
-import { AlreadyReviewedError, markReviewed } from "@/lib/daily-limit";
+import { AlreadyReviewedError, deviceId, markReviewed } from "@/lib/daily-limit";
 
 const COLUMNS = "id, target_state, origin_state, rating, comment, created_at";
 /** Resenhas por página no feed e no painel do estado. */
@@ -132,7 +132,7 @@ export function useReviews() {
           "content-type": "application/json",
           apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
         },
-        body: JSON.stringify({ ...payload, token: token ?? "" }),
+        body: JSON.stringify({ ...payload, token: token ?? "", device: deviceId() }),
       });
       const row = await res.json().catch(() => ({}));
       if (res.status === 429 && row?.code === "ja_avaliou_hoje") {

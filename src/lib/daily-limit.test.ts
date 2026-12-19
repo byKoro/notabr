@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { markReviewed, reviewedToday, todayBR } from "./daily-limit";
+import { deviceId, markReviewed, reviewedToday, todayBR } from "./daily-limit";
 
 function fakeStorage() {
   const m = new Map<string, string>();
@@ -40,5 +40,15 @@ describe("estados avaliados hoje", () => {
     vi.setSystemTime(new Date("2026-12-20T15:00:00Z"));
     expect(reviewedToday("BA")).toBe(false);
     vi.useRealTimers();
+  });
+});
+
+describe("deviceId", () => {
+  beforeEach(() => vi.stubGlobal("localStorage", fakeStorage()));
+
+  it("cria um código uma vez e devolve sempre o mesmo", () => {
+    const id = deviceId();
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(deviceId()).toBe(id);
   });
 });

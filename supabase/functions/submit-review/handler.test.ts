@@ -10,6 +10,8 @@ const ROW = {
   created_at: "2026-12-19T00:00:00Z",
 };
 
+const DEVICE = "0b5d6c1e-8f2a-4c3b-9d7e-1a2b3c4d5e6f";
+
 const VALID = {
   target_state: "BA",
   origin_state: "SP",
@@ -138,18 +140,25 @@ describe("submit-review", () => {
     );
   });
 
-  it("manda o hash do IP, nunca o IP, para o banco", async () => {
+  it("manda o hash do código do aparelho para o banco, nunca o código", async () => {
     const { handler, insertReview } = setup({ env: { VOTER_HASH_SECRET: "sal" } });
-    await handler(post(VALID, { "x-forwarded-for": "1.2.3.4, 10.0.0.1" }));
+    await handler(post({ ...VALID, device: DEVICE }, { "x-forwarded-for": "1.2.3.4" }));
     const voter = insertReview.mock.calls[0][2];
-    expect(voter).toBe(await voterHash("1.2.3.4", "sal"));
+    expect(voter).toBe(await voterHash(DEVICE, "sal"));
     expect(voter).toMatch(/^[0-9a-f]{64}$/);
-    expect(voter).not.toContain("1.2.3.4");
+  });
+
+  it("não usa o IP: sem código do aparelho (ou inválido) grava sem limite", async () => {
+    const { handler, insertReview } = setup();
+    await handler(post(VALID, { "x-forwarded-for": "1.2.3.4" }));
+    await handler(post({ ...VALID, device: "nao-e-uuid" }, { "x-forwarded-for": "1.2.3.4" }));
+    expect(insertReview.mock.calls[0][2]).toBeNull();
+    expect(insertReview.mock.calls[1][2]).toBeNull();
   });
 
   it("avisa com 429 quando a pessoa já avaliou o estado hoje", async () => {
     const { handler } = setup({ insert: async () => ({ data: null, error: { code: "23505" } }) });
-    const res = await handler(post(VALID, { "x-forwarded-for": "1.2.3.4" }));
+    const res = await handler(post({ ...VALID, device: DEVICE }));
     expect(res.status).toBe(429);
     const body = await res.json();
     expect(body.code).toBe("ja_avaliou_hoje");
@@ -165,11 +174,11 @@ describe("submit-review", () => {
 });
 
 describe("voterHash", () => {
-  it("é estável por IP e segredo, e muda com qualquer um dos dois", async () => {
-    const a = await voterHash("1.2.3.4", "s");
-    expect(await voterHash("1.2.3.4", "s")).toBe(a);
-    expect(await voterHash("1.2.3.5", "s")).not.toBe(a);
-    expect(await voterHash("1.2.3.4", "t")).not.toBe(a);
+  it("é estável por aparelho e segredo, e muda com qualquer um dos dois", async () => {
+    const a = await voterHash(DEVICE, "s");
+    expect(await voterHash(DEVICE.toUpperCase(), "s")).toBe(a);
+    expect(await voterHash(DEVICE.replace("0b", "0c"), "s")).not.toBe(a);
+    expect(await voterHash(DEVICE, "t")).not.toBe(a);
     expect(await voterHash(null, "s")).toBeNull();
   });
 });

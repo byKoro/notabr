@@ -85,8 +85,8 @@ grant select on public.state_stats to anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Uma avaliação por estado por dia
--- Cada pessoa (identificada por um hash do IP, nunca o IP em si) só avalia um
--- mesmo estado uma vez por dia, no horário de Brasília. O hash fica numa tabela
+-- Cada aparelho (identificado por um hash do código aleatório que o site guarda
+-- no navegador) só avalia um mesmo estado uma vez por dia, no horário de Brasília. O hash fica numa tabela
 -- separada, que ninguém lê pelo site, para não aparecer junto das resenhas.
 
 create table if not exists public.review_limits (
@@ -105,7 +105,7 @@ revoke all on public.review_limits from anon, authenticated;
 -- Chamada só pela Edge Function (chave de servidor): marca o voto do dia e grava
 -- a avaliação na mesma transação. Se a pessoa já avaliou esse estado hoje, a
 -- chave primária barra com unique_violation (23505) e nada é gravado.
--- p_voter nulo (IP desconhecido) grava sem limite.
+-- p_voter nulo (site antigo, sem código do aparelho) grava sem limite.
 create or replace function public.submit_review(
   p_voter text,
   p_target text,

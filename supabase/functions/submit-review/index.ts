@@ -6,7 +6,7 @@
 // Segredo necessário (Supabase → Edge Functions → Secrets):
 //   TURNSTILE_SECRET_KEY = chave secreta do widget no Cloudflare
 // Opcional:
-//   VOTER_HASH_SECRET = segredo do hash do IP (limite de uma avaliação por estado
+//   VOTER_HASH_SECRET = segredo do hash do código do aparelho (limite de uma avaliação por estado
 //   por dia). Sem ele, a função usa a chave de servidor no lugar.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createHandler } from "./handler.ts";
