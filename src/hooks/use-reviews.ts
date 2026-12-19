@@ -82,16 +82,34 @@ export function useReviews() {
     };
   }, [load]);
 
-  /** Envia ao banco. Lança erro se falhar, para o formulário continuar aberto. */
-  const addReview = useCallback(async (input: ReviewInput) => {
+  /**
+   * Envia a avaliação. Com verificação ligada, passa pela função submit-review,
+   * que confere o "não sou um robô" no servidor antes de gravar.
+   * Lança erro se falhar, para o formulário continuar aberto.
+   */
+  const addReview = useCallback(async (input: ReviewInput, token: string | null) => {
     if (!supabase) throw new Error("Banco não configurado");
-    const { data, error } = await supabase
-      .from("reviews")
-      .insert({ ...input, comment: input.comment.trim() })
-      .select(COLUMNS)
-      .single();
-    if (error || !data) throw new Error(error?.message ?? "Falha ao enviar");
-    const r = toReview(data);
+    const payload = { ...input, comment: input.comment.trim() };
+
+    let row: Record<string, unknown> | null = null;
+    if (token) {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-review`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+        },
+        body: JSON.stringify({ ...payload, token }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? "Falha ao enviar");
+      row = body;
+    } else {
+      const { data, error } = await supabase.from("reviews").insert(payload).select(COLUMNS).single();
+      if (error || !data) throw new Error(error?.message ?? "Falha ao enviar");
+      row = data;
+    }
+    const r = row ? toReview(row) : null;
     if (r) setReviews((prev) => mergeNew(prev ?? [], r));
     return r;
   }, []);

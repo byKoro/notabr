@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { HumanCheck, TURNSTILE_SITE_KEY, type HumanCheckHandle } from "@/components/human-check";
 import { MAX_COMMENT, heatColor, reviewSchema, type ReviewInput } from "@/lib/reviews";
 import { STATES, UFS, type UF } from "@/lib/states";
 import { cn } from "@/lib/utils";
@@ -42,7 +43,7 @@ function ReviewFormBody({
   onSubmit,
 }: {
   defaultTarget: UF;
-  onSubmit: (data: ReviewInput) => Promise<void> | void;
+  onSubmit: (data: ReviewInput, token: string | null) => Promise<void> | void;
 }) {
   const {
     control,
@@ -64,9 +65,28 @@ function ReviewFormBody({
   const comment = watch("comment") ?? "";
   const target = watch("target_state");
 
+  // "Não sou um robô": só existe quando a chave do Turnstile está configurada
+  const needsCheck = TURNSTILE_SITE_KEY !== "";
+  const check = useRef<HumanCheckHandle>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState(false);
+
+  const submit = handleSubmit(async (data) => {
+    if (needsCheck && !token) {
+      setCheckError(true);
+      return;
+    }
+    try {
+      await onSubmit(data, token);
+    } finally {
+      // cada verificação vale para um envio só
+      if (needsCheck) check.current?.reset();
+    }
+  });
+
   return (
     <form
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={submit}
       className="flex min-h-0 flex-1 flex-col"
       noValidate
     >
@@ -183,6 +203,20 @@ function ReviewFormBody({
             {...register("comment")}
           />
         </Field>
+        {needsCheck ? (
+          <div className="flex flex-col gap-1.5">
+            <HumanCheck
+              ref={check}
+              onToken={(t) => {
+                setToken(t);
+                if (t) setCheckError(false);
+              }}
+            />
+            {checkError ? (
+              <p className="text-xs text-[#ef4444]">Confirme que você não é um robô</p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="border-t border-border p-4">
@@ -231,7 +265,7 @@ export function ReviewForm({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultTarget: UF;
-  onSubmit: (data: ReviewInput) => Promise<void> | void;
+  onSubmit: (data: ReviewInput, token: string | null) => Promise<void> | void;
   isDesktop: boolean;
 }) {
   if (isDesktop) {

@@ -76,11 +76,15 @@ export function AppShell() {
   }, []);
 
   const handleSubmit = useCallback(
-    async (data: ReviewInput) => {
+    async (data: ReviewInput, token: string | null) => {
       try {
-        await addReview(data);
-      } catch {
-        toast.error("Não foi possível enviar. Tente de novo.");
+        await addReview(data, token);
+      } catch (e) {
+        toast.error(
+          e instanceof Error && /robô|Verificação/.test(e.message)
+            ? e.message
+            : "Não foi possível enviar. Tente de novo.",
+        );
         return;
       }
       setFormOpen(false);
