@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  filterByMode,
+  addToStats,
+  aggStats,
+  emptyAgg,
   formatAvg,
   heatColor,
   isResident,
+  nationalStats,
   relativeTime,
   reviewSchema,
-  stats,
   statsByState,
   type Review,
+  type StatsMap,
 } from "./reviews";
 import { UFS } from "./states";
 
@@ -49,38 +52,52 @@ describe("reviewSchema", () => {
 });
 
 describe("moradores e visitantes", () => {
-  const morador = review("BA", "BA", 9);
-  const visitante = review("BA", "SP", 5);
-  const all = [morador, visitante];
-
   it("isResident compara origem e destino", () => {
-    expect(isResident(morador)).toBe(true);
-    expect(isResident(visitante)).toBe(false);
-  });
-
-  it("filterByMode separa cada grupo", () => {
-    expect(filterByMode(all, "geral")).toEqual(all);
-    expect(filterByMode(all, "moradores")).toEqual([morador]);
-    expect(filterByMode(all, "visitantes")).toEqual([visitante]);
+    expect(isResident(review("BA", "BA", 9))).toBe(true);
+    expect(isResident(review("BA", "SP", 5))).toBe(false);
   });
 });
 
-describe("stats", () => {
-  it("sem avaliações não tem média", () => {
-    expect(stats([])).toEqual({ avg: null, count: 0 });
+const emptyMap = () => {
+  const map = {} as StatsMap;
+  for (const uf of UFS) map[uf] = emptyAgg();
+  return map;
+};
+
+const mapOf = (reviews: Review[]) => reviews.reduce(addToStats, emptyMap());
+
+describe("médias a partir dos totais", () => {
+  it("sem votos não tem média", () => {
+    expect(aggStats(emptyAgg(), "geral")).toEqual({ avg: null, count: 0 });
   });
 
-  it("calcula média e contagem", () => {
-    expect(stats([review("BA", "SP", 6), review("BA", "SP", 9)])).toEqual({ avg: 7.5, count: 2 });
+  it("separa moradores, visitantes e geral", () => {
+    const map = mapOf([review("BA", "BA", 9), review("BA", "SP", 5), review("BA", "RJ", 7)]);
+    expect(aggStats(map.BA, "moradores")).toEqual({ avg: 9, count: 1 });
+    expect(aggStats(map.BA, "visitantes")).toEqual({ avg: 6, count: 2 });
+    expect(aggStats(map.BA, "geral")).toEqual({ avg: 7, count: 3 });
   });
 
-  it("statsByState agrupa por destino e cobre os 27 estados", () => {
-    const out = statsByState([review("BA", "SP", 10), review("BA", "RJ", 6), review("SP", "SP", 3)]);
-    expect(Object.keys(out)).toHaveLength(27);
+  it("addToStats soma na distribuição sem alterar o mapa anterior", () => {
+    const before = emptyMap();
+    const after = addToStats(before, review("SP", "SP", 10));
+    expect(after.SP.dist[9]).toBe(1);
+    expect(before.SP.dist[9]).toBe(0);
+    expect(after.SP).toMatchObject({ res_count: 1, res_sum: 10, vis_count: 0 });
+  });
+
+  it("statsByState cobre os 27 estados", () => {
+    const out = statsByState(mapOf([review("BA", "SP", 10), review("BA", "RJ", 6), review("SP", "SP", 3)]), "geral");
     expect(Object.keys(out).sort()).toEqual([...UFS].sort());
     expect(out.BA).toEqual({ avg: 8, count: 2 });
     expect(out.SP).toEqual({ avg: 3, count: 1 });
     expect(out.AC).toEqual({ avg: null, count: 0 });
+  });
+
+  it("nationalStats soma os votos (não é a média das médias)", () => {
+    const map = mapOf([review("BA", "SP", 10), review("SP", "SP", 4), review("SP", "RJ", 4)]);
+    expect(nationalStats(map, "geral")).toEqual({ avg: 6, count: 3 });
+    expect(nationalStats(map, "moradores")).toEqual({ avg: 4, count: 1 });
   });
 });
 
