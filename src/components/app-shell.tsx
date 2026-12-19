@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { List, Map as MapIcon, Plus, X } from "lucide-react";
+import { List, Map as MapIcon, MessageSquareText, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -15,6 +15,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BrazilMap } from "@/components/brazil-map";
 import { RankingTable } from "@/components/ranking-table";
+import { ReviewFeed } from "@/components/review-feed";
 import { ReviewForm } from "@/components/review-form";
 import { StateDetails, StateSummary } from "@/components/state-panel";
 import { useReviews } from "@/hooks/use-reviews";
@@ -36,7 +37,13 @@ const MODES: { id: MapMode; label: string }[] = [
   { id: "visitantes", label: "Visitantes" },
 ];
 
-type View = "mapa" | "ranking";
+type View = "mapa" | "feed" | "ranking";
+
+const VIEWS: { id: View; label: string; Icon: typeof MapIcon }[] = [
+  { id: "mapa", label: "Mapa", Icon: MapIcon },
+  { id: "feed", label: "Feed", Icon: MessageSquareText },
+  { id: "ranking", label: "Ranking", Icon: List },
+];
 
 export function AppShell() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
@@ -62,7 +69,8 @@ export function AppShell() {
     setSelected((cur) => (cur === uf ? null : uf));
   }, []);
 
-  const handleRankingSelect = useCallback((uf: UF) => {
+  // Ranking e feed levam ao estado no mapa
+  const handleOpenState = useCallback((uf: UF) => {
     setSelected(uf);
     setView("mapa");
   }, []);
@@ -126,15 +134,18 @@ export function AppShell() {
                 <TooltipContent>Nova avaliação</TooltipContent>
               </Tooltip>
             ) : null}
-            <Button
-              variant={view === "ranking" ? "secondary" : "outline"}
-              className="h-11 gap-2 px-3 lg:h-9"
-              onClick={() => setView((v) => (v === "mapa" ? "ranking" : "mapa"))}
-              aria-pressed={view === "ranking"}
-            >
-              {view === "ranking" ? <MapIcon /> : <List />}
-              {view === "ranking" ? "Mapa" : "Ranking"}
-            </Button>
+            {/* mostra sempre as duas telas em que a pessoa não está */}
+            {VIEWS.filter((v) => v.id !== view).map(({ id, label, Icon }) => (
+              <Button
+                key={id}
+                variant="outline"
+                className="h-11 gap-2 px-3 lg:h-9"
+                onClick={() => setView(id)}
+              >
+                <Icon />
+                {label}
+              </Button>
+            ))}
           </div>
         </div>
       </header>
@@ -157,12 +168,20 @@ export function AppShell() {
       ) : null}
 
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
-        {view === "ranking" ? (
+        {view === "feed" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            {loading || !reviews ? (
+              <RankingSkeleton />
+            ) : (
+              <ReviewFeed reviews={scoped} mode={mode} onOpenState={handleOpenState} />
+            )}
+          </div>
+        ) : view === "ranking" ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 lg:px-4">
             {loading || !reviews ? (
               <RankingSkeleton />
             ) : (
-              <RankingTable reviews={reviews} mode={mode} onSelect={handleRankingSelect} />
+              <RankingTable reviews={reviews} mode={mode} onSelect={handleOpenState} />
             )}
           </div>
         ) : (

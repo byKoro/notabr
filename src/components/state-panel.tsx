@@ -107,7 +107,14 @@ function Distribution({ reviews }: { reviews: Review[] }) {
   );
 }
 
-function ReviewItem({ review }: { review: Review }) {
+export function ReviewItem({
+  review,
+  onOpenState,
+}: {
+  review: Review;
+  /** No feed geral: mostra o estado avaliado e permite abri-lo no mapa. */
+  onOpenState?: (uf: UF) => void;
+}) {
   const resident = isResident(review);
   return (
     <li className="flex gap-3 border-b border-border py-3 last:border-b-0">
@@ -119,7 +126,17 @@ function ReviewItem({ review }: { review: Review }) {
         {review.rating}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          {onOpenState ? (
+            <button
+              type="button"
+              onClick={() => onOpenState(review.target_state)}
+              className="-my-2 inline-flex h-8 items-center text-sm font-semibold text-foreground hover:underline"
+              aria-label={`Ver ${STATES[review.target_state]} no mapa`}
+            >
+              {STATES[review.target_state]}
+            </button>
+          ) : null}
           <span
             className={cn(
               "rounded px-1.5 py-0.5 font-medium",
