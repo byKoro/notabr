@@ -24,13 +24,22 @@ const FILTERS: { id: Filter; label: string }[] = [
 
 const WEEK = 7 * 24 * 3_600_000;
 
-export function StateSummary({ uf, reviews }: { uf: UF; reviews: Review[] }) {
+export function StateSummary({
+  uf,
+  reviews,
+  as: Heading = "h2",
+}: {
+  uf: UF;
+  reviews: Review[];
+  /** Na página do estado o nome é o título principal (h1). */
+  as?: "h1" | "h2";
+}) {
   const s = stats(reviews);
   return (
     <div className="flex items-end justify-between gap-4 text-left">
       <div className="min-w-0">
         <p className="text-xs font-medium tracking-wide text-muted-foreground">{uf}</p>
-        <h2 className="truncate text-xl font-semibold leading-tight">{STATES[uf]}</h2>
+        <Heading className="truncate text-xl font-semibold leading-tight">{STATES[uf]}</Heading>
       </div>
       <div className="text-right">
         <p

@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { List, Map as MapIcon, MessageSquareText, Plus, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, List, Map as MapIcon, MessageSquareText, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Drawer,
@@ -29,6 +30,8 @@ import {
   type MapMode,
   type ReviewInput,
 } from "@/lib/reviews";
+import { statePath } from "@/lib/site";
+import { cn } from "@/lib/utils";
 import { STATES, UFS, type UF } from "@/lib/states";
 
 const MODES: { id: MapMode; label: string }[] = [
@@ -215,6 +218,7 @@ export function AppShell() {
                     <Button className="h-11 w-full text-base" onClick={() => setFormOpen(true)}>
                       Avaliar {selected}
                     </Button>
+                    <StatePageLink uf={selected} />
                     <StateDetails key={selected} uf={selected} reviews={stateReviews} />
                   </div>
                 ) : (
@@ -242,6 +246,7 @@ export function AppShell() {
                   <DrawerTitle className="sr-only">{STATES[selected]}</DrawerTitle>
                   <StateSummary uf={selected} reviews={stateScoped} />
                   {mode !== "geral" ? <ModeNote mode={mode} /> : null}
+                  <StatePageLink uf={selected} />
                 </DrawerHeader>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4">
                   <StateDetails key={selected} uf={selected} reviews={stateReviews} />
@@ -265,6 +270,19 @@ export function AppShell() {
         isDesktop={isDesktop}
       />
     </div>
+  );
+}
+
+/** Link para a página própria do estado (/estado/sp/), boa para compartilhar. */
+function StatePageLink({ uf }: { uf: UF }) {
+  return (
+    <Link
+      href={statePath(uf)}
+      className={cn(buttonVariants({ variant: "outline" }), "h-11 w-full gap-2 text-sm lg:h-9")}
+    >
+      Página de {STATES[uf]}
+      <ArrowRight />
+    </Link>
   );
 }
 

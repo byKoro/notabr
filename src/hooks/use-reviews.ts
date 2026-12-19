@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { Review, ReviewInput } from "@/lib/reviews";
-import { isUF } from "@/lib/states";
+import { isUF, type UF } from "@/lib/states";
 import { supabase } from "@/lib/supabase";
 
 const COLUMNS = "id, target_state, origin_state, rating, comment, created_at";
@@ -28,7 +28,8 @@ function mergeNew(list: Review[], incoming: Review) {
 
 export type ReviewsStatus = "loading" | "ready" | "error" | "unconfigured";
 
-export function useReviews() {
+/** Sem `uf`, carrega todas as avaliações; com `uf`, só as daquele estado. */
+export function useReviews(uf?: UF) {
   const [reviews, setReviews] = useState<Review[] | null>(null);
   const [status, setStatus] = useState<ReviewsStatus>(supabase ? "loading" : "unconfigured");
 
@@ -37,9 +38,9 @@ export function useReviews() {
     setStatus("loading");
     const all: Review[] = [];
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
-        .from("reviews")
-        .select(COLUMNS)
+      let query = supabase.from("reviews").select(COLUMNS);
+      if (uf) query = query.eq("target_state", uf);
+      const { data, error } = await query
         .order("created_at", { ascending: false })
         .range(from, from + PAGE - 1);
       if (error) {
@@ -55,7 +56,7 @@ export function useReviews() {
     }
     setReviews(all);
     setStatus("ready");
-  }, []);
+  }, [uf]);
 
   useEffect(() => {
     if (!supabase) {
@@ -66,13 +67,18 @@ export function useReviews() {
 
     // Avaliações de outras pessoas chegam ao vivo.
     const channel = supabase
-      .channel("reviews-inserts")
+      .channel(uf ? `reviews-inserts-${uf}` : "reviews-inserts")
       .on(
         "postgres_changes",
-        { event: "INSERT", schema: "public", table: "reviews" },
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "reviews",
+          ...(uf ? { filter: `target_state=eq.${uf}` } : {}),
+        },
         (payload) => {
           const r = toReview(payload.new as Record<string, unknown>);
-          if (r) setReviews((prev) => mergeNew(prev ?? [], r));
+          if (r && (!uf || r.target_state === uf)) setReviews((prev) => mergeNew(prev ?? [], r));
         },
       )
       .subscribe();
@@ -80,7 +86,7 @@ export function useReviews() {
     return () => {
       supabase?.removeChannel(channel);
     };
-  }, [load]);
+  }, [load, uf]);
 
   /**
    * Envia a avaliação. Com verificação ligada, passa pela função submit-review,
@@ -110,9 +116,9 @@ export function useReviews() {
       row = data;
     }
     const r = row ? toReview(row) : null;
-    if (r) setReviews((prev) => mergeNew(prev ?? [], r));
+    if (r && (!uf || r.target_state === uf)) setReviews((prev) => mergeNew(prev ?? [], r));
     return r;
-  }, []);
+  }, [uf]);
 
   return {
     reviews,
