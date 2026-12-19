@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { adminKey, createHandler, TURNSTILE_URL, type Deps } from "./handler.ts";
+import { adminKey, createHandler, TURNSTILE_URL, voterHash, type Deps } from "./handler.ts";
 
 const ROW = {
   id: "1",
@@ -131,12 +131,29 @@ describe("submit-review", () => {
     const res = await handler(post(VALID));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(ROW);
-    expect(insertReview).toHaveBeenCalledWith("service", {
-      target_state: "BA",
-      origin_state: "SP",
-      rating: 9,
-      comment: "Praia boa",
-    });
+    expect(insertReview).toHaveBeenCalledWith(
+      "service",
+      { target_state: "BA", origin_state: "SP", rating: 9, comment: "Praia boa" },
+      null,
+    );
+  });
+
+  it("manda o hash do IP, nunca o IP, para o banco", async () => {
+    const { handler, insertReview } = setup({ env: { VOTER_HASH_SECRET: "sal" } });
+    await handler(post(VALID, { "x-forwarded-for": "1.2.3.4, 10.0.0.1" }));
+    const voter = insertReview.mock.calls[0][2];
+    expect(voter).toBe(await voterHash("1.2.3.4", "sal"));
+    expect(voter).toMatch(/^[0-9a-f]{64}$/);
+    expect(voter).not.toContain("1.2.3.4");
+  });
+
+  it("avisa com 429 quando a pessoa já avaliou o estado hoje", async () => {
+    const { handler } = setup({ insert: async () => ({ data: null, error: { code: "23505" } }) });
+    const res = await handler(post(VALID, { "x-forwarded-for": "1.2.3.4" }));
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.code).toBe("ja_avaliou_hoje");
+    expect(body.error).toContain("BA hoje");
   });
 
   it("dá erro 500 quando o banco falha", async () => {
@@ -144,6 +161,16 @@ describe("submit-review", () => {
     const res = await handler(post(VALID));
     expect(res.status).toBe(500);
     expect((await res.json()).error).toBe("Não foi possível salvar");
+  });
+});
+
+describe("voterHash", () => {
+  it("é estável por IP e segredo, e muda com qualquer um dos dois", async () => {
+    const a = await voterHash("1.2.3.4", "s");
+    expect(await voterHash("1.2.3.4", "s")).toBe(a);
+    expect(await voterHash("1.2.3.5", "s")).not.toBe(a);
+    expect(await voterHash("1.2.3.4", "t")).not.toBe(a);
+    expect(await voterHash(null, "s")).toBeNull();
   });
 });
 

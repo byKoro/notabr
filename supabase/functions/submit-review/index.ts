@@ -5,6 +5,9 @@
 //
 // Segredo necessário (Supabase → Edge Functions → Secrets):
 //   TURNSTILE_SECRET_KEY = chave secreta do widget no Cloudflare
+// Opcional:
+//   VOTER_HASH_SECRET = segredo do hash do IP (limite de uma avaliação por estado
+//   por dia). Sem ele, a função usa a chave de servidor no lugar.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createHandler } from "./handler.ts";
 
@@ -12,10 +15,17 @@ Deno.serve(
   createHandler({
     env: (name) => Deno.env.get(name),
     fetch,
-    insertReview: (key, review) =>
+    // submit_review (supabase/schema.sql) marca o voto do dia e grava a
+    // avaliação na mesma transação.
+    insertReview: (key, review, voter) =>
       createClient(Deno.env.get("SUPABASE_URL")!, key, { auth: { persistSession: false } })
-        .from("reviews")
-        .insert(review)
+        .rpc("submit_review", {
+          p_voter: voter,
+          p_target: review.target_state,
+          p_origin: review.origin_state,
+          p_rating: review.rating,
+          p_comment: review.comment,
+        })
         .select("id, target_state, origin_state, rating, comment, created_at")
         .single(),
   }),

@@ -10,6 +10,7 @@ import { StateDetails, StateSummary } from "@/components/state-panel";
 import { useReviews } from "@/hooks/use-reviews";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { aggStats, type ReviewInput } from "@/lib/reviews";
+import { AlreadyReviewedError, reviewedToday } from "@/lib/daily-limit";
 import { statePath } from "@/lib/site";
 import { STATES, UFS, type UF } from "@/lib/states";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,12 @@ export function StatePage({ uf }: { uf: UF }) {
       try {
         await addReview(data, token);
       } catch (e) {
+        // Já avaliou esse estado hoje: o formulário continua aberto e mostra o
+        // aviso. O toast só aparece se o navegador não conseguiu guardar a marca.
+        if (e instanceof AlreadyReviewedError) {
+          if (!reviewedToday(data.target_state)) toast.warning(e.message);
+          return;
+        }
         toast.error(
           e instanceof Error && /robô|Verificação/.test(e.message)
             ? e.message

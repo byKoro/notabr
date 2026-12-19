@@ -27,6 +27,7 @@ import {
 import { HumanCheck, TURNSTILE_SITE_KEY, type HumanCheckHandle } from "@/components/human-check";
 import { MAX_COMMENT, heatColor, reviewSchema, type ReviewInput } from "@/lib/reviews";
 import { STATES, UFS, type UF } from "@/lib/states";
+import { alreadyReviewedMessage, useReviewedToday } from "@/lib/daily-limit";
 import { cn } from "@/lib/utils";
 
 const ufItems = UFS.map((uf) => ({ value: uf, label: `${uf} · ${STATES[uf]}` }));
@@ -64,6 +65,8 @@ function ReviewFormBody({
 
   const comment = watch("comment") ?? "";
   const target = watch("target_state");
+  // Uma avaliação por estado por dia: avisa antes de a pessoa preencher tudo
+  const reviewed = useReviewedToday(target);
 
   // "Não sou um robô": só existe quando a chave do Turnstile está configurada
   const needsCheck = TURNSTILE_SITE_KEY !== "";
@@ -72,6 +75,7 @@ function ReviewFormBody({
   const [checkError, setCheckError] = useState(false);
 
   const submit = handleSubmit(async (data) => {
+    if (reviewed) return;
     if (needsCheck && !token) {
       setCheckError(true);
       return;
@@ -147,6 +151,15 @@ function ReviewFormBody({
           </Field>
         </div>
 
+        {reviewed ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-3 py-2.5 text-sm text-[#fbbf24]"
+          >
+            {alreadyReviewedMessage(STATES[target])}
+          </p>
+        ) : null}
+
         <Field label="Nota" error={errors.rating && "Escolha de 1 a 10"}>
           <Controller
             control={control}
@@ -220,8 +233,12 @@ function ReviewFormBody({
       </div>
 
       <div className="border-t border-border p-4">
-        <Button type="submit" disabled={isSubmitting} className="h-12 w-full text-base">
-          {isSubmitting ? "Enviando…" : `Enviar nota para ${target}`}
+        <Button type="submit" disabled={isSubmitting || reviewed} className="h-12 w-full text-base">
+          {isSubmitting
+            ? "Enviando…"
+            : reviewed
+              ? `Você já avaliou ${target} hoje`
+              : `Enviar nota para ${target}`}
         </Button>
       </div>
     </form>

@@ -12,6 +12,7 @@ import {
 } from "@/lib/reviews";
 import { UFS, isUF, type UF } from "@/lib/states";
 import { supabase } from "@/lib/supabase";
+import { AlreadyReviewedError, markReviewed } from "@/lib/daily-limit";
 
 const COLUMNS = "id, target_state, origin_state, rating, comment, created_at";
 /** Resenhas por página no feed e no painel do estado. */
@@ -134,7 +135,12 @@ export function useReviews() {
         body: JSON.stringify({ ...payload, token: token ?? "" }),
       });
       const row = await res.json().catch(() => ({}));
+      if (res.status === 429 && row?.code === "ja_avaliou_hoje") {
+        markReviewed(input.target_state);
+        throw new AlreadyReviewedError(row.error);
+      }
       if (!res.ok) throw new Error(row?.error ?? "Falha ao enviar");
+      markReviewed(input.target_state);
       const r = toReview(row);
       if (r) receive(r);
       return r;
