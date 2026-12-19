@@ -61,8 +61,16 @@ src/components/ranking-table.tsx ranking ordenável
 ## Dados
 
 Tudo fica na tabela `reviews` do Supabase. O banco valida UF, nota (1–10) e
-comentário (3–280 caracteres), e o site só consegue inserir e ler: editar ou
-apagar avaliações só pelo painel do Supabase (Table Editor).
+comentário (3–280 caracteres). O site só lê direto da tabela; avaliações novas
+passam pela Edge Function `submit-review`, que confere o "não sou um robô"
+(Cloudflare Turnstile) antes de gravar. Editar ou apagar só pelo painel do
+Supabase (Table Editor).
+
+Verificação "não sou um robô":
+- Chave pública: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` em `.env.production`.
+- Chave secreta: segredo `TURNSTILE_SECRET_KEY` em Supabase → Edge Functions → Secrets
+  (nunca no repositório).
+- Se usar domínio próprio, adicione-o também na lista de hostnames do widget no Cloudflare.
 
 O mapa usa a geometria de `click_that_hood/brazil-states.geojson`
 (Code for America), simplificada para TopoJSON.

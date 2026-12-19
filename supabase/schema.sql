@@ -22,8 +22,10 @@ create table if not exists public.reviews (
 create index if not exists reviews_target_created_idx
   on public.reviews (target_state, created_at desc);
 
--- Segurança: qualquer visitante pode ler e enviar; ninguém pode editar ou apagar
--- pelo site (só você, pelo painel do Supabase).
+-- Segurança: qualquer visitante pode ler. Avaliações novas só entram pela
+-- Edge Function submit-review (supabase/functions/submit-review), que confere o
+-- "não sou um robô" (Cloudflare Turnstile) e grava com a chave de servidor.
+-- Ninguém edita ou apaga pelo site (só você, pelo painel do Supabase).
 alter table public.reviews enable row level security;
 
 drop policy if exists "Leitura pública" on public.reviews;
@@ -31,15 +33,9 @@ create policy "Leitura pública" on public.reviews
   for select to anon, authenticated using (true);
 
 drop policy if exists "Envio público" on public.reviews;
-create policy "Envio público" on public.reviews
-  for insert to anon, authenticated with check (true);
 
--- O site só pode preencher estas 4 colunas: id e data são sempre do servidor,
--- então ninguém consegue inventar a data de uma avaliação.
 revoke all on public.reviews from anon, authenticated;
 grant select on public.reviews to anon, authenticated;
-grant insert (target_state, origin_state, rating, comment)
-  on public.reviews to anon, authenticated;
 
 -- Tempo real: avaliações novas aparecem para quem está com o site aberto.
 do $$
