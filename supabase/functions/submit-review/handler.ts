@@ -21,15 +21,21 @@ export type NewReview = {
   comment: string;
 };
 
-export type InsertResult = { data: unknown; error: unknown };
+export type InsertResult = { data: unknown; error: { code?: string } | null };
+
+/** Código do Postgres para chave duplicada: a pessoa já avaliou o estado hoje. */
+export const UNIQUE_VIOLATION = "23505";
 
 export type Deps = {
   /** Lê um segredo/variável de ambiente. */
   env: (name: string) => string | undefined;
   /** fetch usado para falar com o Cloudflare. */
   fetch: typeof fetch;
-  /** Grava no banco com a chave de servidor e devolve a linha criada. */
-  insertReview: (key: string, review: NewReview) => Promise<InsertResult>;
+  /**
+   * Grava no banco com a chave de servidor e devolve a linha criada. `voter` é o
+   * hash do código do aparelho: o banco recusa (23505) um segundo voto no mesmo estado no mesmo dia.
+   */
+  insertReview: (key: string, review: NewReview, voter: string | null) => Promise<InsertResult>;
 };
 
 const json = (status: number, body: unknown) =>
@@ -46,6 +52,27 @@ export function adminKey(env: Deps["env"]): string | undefined {
     /* usa a chave legada abaixo */
   }
   return env("SUPABASE_SERVICE_ROLE_KEY") ?? undefined;
+}
+
+/** Código do aparelho: um UUID que o site cria e guarda no navegador. */
+export const DEVICE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Identifica o aparelho sem guardar o código dele: HMAC-SHA256 do código com um
+ * segredo do servidor (VOTER_HASH_SECRET, ou a própria chave de servidor).
+ */
+export async function voterHash(device: string | null, secret: string): Promise<string | null> {
+  if (!device) return null;
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(device.toLowerCase())));
+  return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function verifyHuman(deps: Deps, token: string, ip: string | null) {
@@ -82,6 +109,8 @@ export function createHandler(deps: Deps) {
     const rating = Number(body.rating);
     const comment = String(body.comment ?? "").trim();
     const token = String(body.token ?? "");
+    // Versões antigas do site não mandam o código do aparelho: gravam sem limite.
+    const device = typeof body.device === "string" && DEVICE_RE.test(body.device) ? body.device : null;
 
     if (!UFS.has(target) || !UFS.has(origin)) return json(400, { error: "UF inválida" });
     if (!Number.isInteger(rating) || rating < 1 || rating > 10) {
@@ -104,12 +133,18 @@ export function createHandler(deps: Deps) {
     const key = adminKey(deps.env);
     if (!key) return json(500, { error: "Servidor sem chave configurada" });
 
-    const { data, error } = await deps.insertReview(key, {
-      target_state: target,
-      origin_state: origin,
-      rating,
-      comment,
-    });
+    const voter = await voterHash(device, deps.env("VOTER_HASH_SECRET") || key);
+    const { data, error } = await deps.insertReview(
+      key,
+      { target_state: target, origin_state: origin, rating, comment },
+      voter,
+    );
+    if (error?.code === UNIQUE_VIOLATION) {
+      return json(429, {
+        error: `Você já avaliou ${target} hoje. Volte amanhã para avaliar de novo!`,
+        code: "ja_avaliou_hoje",
+      });
+    }
     if (error) return json(500, { error: "Não foi possível salvar" });
     return json(200, data);
   };
