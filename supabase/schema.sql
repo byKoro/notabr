@@ -82,3 +82,62 @@ group by target_state;
 
 revoke all on public.state_stats from anon, authenticated;
 grant select on public.state_stats to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Uma avaliação por estado por dia
+-- Cada aparelho (identificado por um hash do código aleatório que o site guarda
+-- no navegador) só avalia um mesmo estado uma vez por dia, no horário de Brasília. O hash fica numa tabela
+-- separada, que ninguém lê pelo site, para não aparecer junto das resenhas.
+
+create table if not exists public.review_limits (
+  voter         text not null,
+  target_state  text not null,
+  day           date not null,
+  created_at    timestamptz not null default now(),
+  primary key (voter, target_state, day)
+);
+
+create index if not exists review_limits_day_idx on public.review_limits (day);
+
+alter table public.review_limits enable row level security;
+revoke all on public.review_limits from anon, authenticated;
+
+-- Chamada só pela Edge Function (chave de servidor): marca o voto do dia e grava
+-- a avaliação na mesma transação. Se a pessoa já avaliou esse estado hoje, a
+-- chave primária barra com unique_violation (23505) e nada é gravado.
+-- p_voter nulo (site antigo, sem código do aparelho) grava sem limite.
+create or replace function public.submit_review(
+  p_voter text,
+  p_target text,
+  p_origin text,
+  p_rating smallint,
+  p_comment text
+)
+returns setof public.reviews
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  today date := (now() at time zone 'America/Sao_Paulo')::date;
+begin
+  if p_voter is not null then
+    -- limpeza: hashes de dias passados não servem mais para nada
+    delete from public.review_limits where day < today - 1;
+    insert into public.review_limits (voter, target_state, day)
+      values (p_voter, p_target, today);
+  end if;
+
+  return query
+    with ins as (
+      insert into public.reviews (target_state, origin_state, rating, comment)
+      values (p_target, p_origin, p_rating, p_comment)
+      returning *
+    )
+    select * from ins;
+end $$;
+
+revoke all on function public.submit_review(text, text, text, smallint, text)
+  from public, anon, authenticated;
+grant execute on function public.submit_review(text, text, text, smallint, text)
+  to service_role;

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { adminKey, createHandler, TURNSTILE_URL, type Deps } from "./handler.ts";
+import { adminKey, createHandler, TURNSTILE_URL, voterHash, type Deps } from "./handler.ts";
 
 const ROW = {
   id: "1",
@@ -9,6 +9,8 @@ const ROW = {
   comment: "Praia boa",
   created_at: "2026-12-19T00:00:00Z",
 };
+
+const DEVICE = "0b5d6c1e-8f2a-4c3b-9d7e-1a2b3c4d5e6f";
 
 const VALID = {
   target_state: "BA",
@@ -131,12 +133,36 @@ describe("submit-review", () => {
     const res = await handler(post(VALID));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(ROW);
-    expect(insertReview).toHaveBeenCalledWith("service", {
-      target_state: "BA",
-      origin_state: "SP",
-      rating: 9,
-      comment: "Praia boa",
-    });
+    expect(insertReview).toHaveBeenCalledWith(
+      "service",
+      { target_state: "BA", origin_state: "SP", rating: 9, comment: "Praia boa" },
+      null,
+    );
+  });
+
+  it("manda o hash do código do aparelho para o banco, nunca o código", async () => {
+    const { handler, insertReview } = setup({ env: { VOTER_HASH_SECRET: "sal" } });
+    await handler(post({ ...VALID, device: DEVICE }, { "x-forwarded-for": "1.2.3.4" }));
+    const voter = insertReview.mock.calls[0][2];
+    expect(voter).toBe(await voterHash(DEVICE, "sal"));
+    expect(voter).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("não usa o IP: sem código do aparelho (ou inválido) grava sem limite", async () => {
+    const { handler, insertReview } = setup();
+    await handler(post(VALID, { "x-forwarded-for": "1.2.3.4" }));
+    await handler(post({ ...VALID, device: "nao-e-uuid" }, { "x-forwarded-for": "1.2.3.4" }));
+    expect(insertReview.mock.calls[0][2]).toBeNull();
+    expect(insertReview.mock.calls[1][2]).toBeNull();
+  });
+
+  it("avisa com 429 quando a pessoa já avaliou o estado hoje", async () => {
+    const { handler } = setup({ insert: async () => ({ data: null, error: { code: "23505" } }) });
+    const res = await handler(post({ ...VALID, device: DEVICE }));
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.code).toBe("ja_avaliou_hoje");
+    expect(body.error).toContain("BA hoje");
   });
 
   it("dá erro 500 quando o banco falha", async () => {
@@ -144,6 +170,16 @@ describe("submit-review", () => {
     const res = await handler(post(VALID));
     expect(res.status).toBe(500);
     expect((await res.json()).error).toBe("Não foi possível salvar");
+  });
+});
+
+describe("voterHash", () => {
+  it("é estável por aparelho e segredo, e muda com qualquer um dos dois", async () => {
+    const a = await voterHash(DEVICE, "s");
+    expect(await voterHash(DEVICE.toUpperCase(), "s")).toBe(a);
+    expect(await voterHash(DEVICE.replace("0b", "0c"), "s")).not.toBe(a);
+    expect(await voterHash(DEVICE, "t")).not.toBe(a);
+    expect(await voterHash(null, "s")).toBeNull();
   });
 });
 
