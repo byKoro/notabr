@@ -1,0 +1,343 @@
+"use client";
+
+import { useCallback, useMemo, useState } from "react";
+import { List, Map as MapIcon, Plus, X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { BrazilMap } from "@/components/brazil-map";
+import { RankingTable } from "@/components/ranking-table";
+import { ReviewForm } from "@/components/review-form";
+import { StateDetails, StateSummary } from "@/components/state-panel";
+import { useReviews } from "@/hooks/use-reviews";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import {
+  filterByMode,
+  formatAvg,
+  heatColor,
+  stats,
+  statsByState,
+  type MapMode,
+  type ReviewInput,
+} from "@/lib/reviews";
+import { STATES, UFS, type UF } from "@/lib/states";
+
+const MODES: { id: MapMode; label: string }[] = [
+  { id: "geral", label: "Geral" },
+  { id: "moradores", label: "Moradores" },
+  { id: "visitantes", label: "Visitantes" },
+];
+
+type View = "mapa" | "ranking";
+
+export function AppShell() {
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const { reviews, loading, status, addReview, retry } = useReviews();
+  const [mode, setMode] = useState<MapMode>("geral");
+  const [view, setView] = useState<View>("mapa");
+  const [selected, setSelected] = useState<UF | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+
+  const scoped = useMemo(() => (reviews ? filterByMode(reviews, mode) : []), [reviews, mode]);
+  const mapStats = useMemo(() => (reviews ? statsByState(scoped) : null), [reviews, scoped]);
+
+  const stateReviews = useMemo(
+    () => (reviews && selected ? reviews.filter((r) => r.target_state === selected) : []),
+    [reviews, selected],
+  );
+  const stateScoped = useMemo(
+    () => (selected ? scoped.filter((r) => r.target_state === selected) : []),
+    [scoped, selected],
+  );
+
+  const handleSelect = useCallback((uf: UF) => {
+    setSelected((cur) => (cur === uf ? null : uf));
+  }, []);
+
+  const handleRankingSelect = useCallback((uf: UF) => {
+    setSelected(uf);
+    setView("mapa");
+  }, []);
+
+  const handleSubmit = useCallback(
+    async (data: ReviewInput) => {
+      try {
+        await addReview(data);
+      } catch {
+        toast.error("Não foi possível enviar. Tente de novo.");
+        return;
+      }
+      setFormOpen(false);
+      setSelected(data.target_state);
+      setView("mapa");
+      toast.success(`Nota ${data.rating} para ${data.target_state} registrada`);
+    },
+    [addReview],
+  );
+
+  const formTarget: UF = selected ?? "SP";
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden">
+      {/* Header enxuto */}
+      <header className="shrink-0 border-b border-border">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+          <h1 className="text-base font-semibold tracking-tight">
+            NotaBR<span className="text-muted-foreground"> · 27 UFs</span>
+          </h1>
+
+          <Tabs
+            value={mode}
+            onValueChange={(v) => setMode(v as MapMode)}
+            className="order-3 w-full lg:order-2 lg:ml-auto lg:w-auto"
+          >
+            <TabsList aria-label="Visão do mapa" className="h-11 w-full lg:h-9 lg:w-auto">
+              {MODES.map((m) => (
+                <TabsTrigger key={m.id} value={m.id} className="px-3 lg:min-w-24">
+                  {m.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+
+          <div className="order-2 ml-auto flex items-center gap-2 lg:order-3 lg:ml-0">
+            {isDesktop ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="icon-lg"
+                      aria-label="Nova avaliação"
+                      onClick={() => setFormOpen(true)}
+                    />
+                  }
+                >
+                  <Plus />
+                </TooltipTrigger>
+                <TooltipContent>Nova avaliação</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <Button
+              variant={view === "ranking" ? "secondary" : "outline"}
+              className="h-11 gap-2 px-3 lg:h-9"
+              onClick={() => setView((v) => (v === "mapa" ? "ranking" : "mapa"))}
+              aria-pressed={view === "ranking"}
+            >
+              {view === "ranking" ? <MapIcon /> : <List />}
+              {view === "ranking" ? "Mapa" : "Ranking"}
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      {status === "error" || status === "unconfigured" ? (
+        <div role="status" className="shrink-0 border-b border-border bg-[#ef4444]/10">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 text-sm">
+            <span>
+              {status === "unconfigured"
+                ? "Banco de dados não configurado"
+                : "Não foi possível carregar as avaliações"}
+            </span>
+            {status === "error" ? (
+              <Button variant="outline" className="h-9" onClick={() => retry()}>
+                Tentar de novo
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
+        {view === "ranking" ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 lg:px-4">
+            {loading || !reviews ? (
+              <RankingSkeleton />
+            ) : (
+              <RankingTable reviews={reviews} mode={mode} onSelect={handleRankingSelect} />
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[3fr_2fr]">
+            <section className="min-h-0 flex-1 px-3 pt-1 lg:border-r lg:border-border lg:px-6 lg:py-4">
+              <BrazilMap stats={mapStats} selected={selected} onSelect={handleSelect} />
+            </section>
+
+            {isDesktop ? (
+              <aside className="min-h-0 overflow-y-auto px-6 py-5">
+                {selected && reviews ? (
+                  <div className="flex flex-col gap-5">
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1">
+                        <StateSummary uf={selected} reviews={stateScoped} />
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Fechar"
+                        onClick={() => setSelected(null)}
+                      >
+                        <X />
+                      </Button>
+                    </div>
+                    {mode !== "geral" ? <ModeNote mode={mode} /> : null}
+                    <Button className="h-11 w-full text-base" onClick={() => setFormOpen(true)}>
+                      Avaliar {selected}
+                    </Button>
+                    <StateDetails key={selected} uf={selected} reviews={stateReviews} />
+                  </div>
+                ) : (
+                  <NationalOverview reviews={scoped} loading={loading} onSelect={setSelected} />
+                )}
+              </aside>
+            ) : null}
+          </div>
+        )}
+      </main>
+
+      {/* Mobile: detalhes do estado em bottom sheet */}
+      {!isDesktop ? (
+        <Drawer
+          open={!!selected && view === "mapa" && !formOpen}
+          onOpenChange={(open) => {
+            if (!open && !formOpen) setSelected(null);
+          }}
+          showSwipeHandle
+        >
+          <DrawerContent className="max-h-[85dvh]">
+            {selected && reviews ? (
+              <>
+                <DrawerHeader className="text-left">
+                  <DrawerTitle className="sr-only">{STATES[selected]}</DrawerTitle>
+                  <StateSummary uf={selected} reviews={stateScoped} />
+                  {mode !== "geral" ? <ModeNote mode={mode} /> : null}
+                </DrawerHeader>
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4">
+                  <StateDetails key={selected} uf={selected} reviews={stateReviews} />
+                </div>
+                <DrawerFooter className="border-t border-border pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                  <Button className="h-12 w-full text-base" onClick={() => setFormOpen(true)}>
+                    Avaliar {selected}
+                  </Button>
+                </DrawerFooter>
+              </>
+            ) : null}
+          </DrawerContent>
+        </Drawer>
+      ) : null}
+
+      <ReviewForm
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        defaultTarget={formTarget}
+        onSubmit={handleSubmit}
+        isDesktop={isDesktop}
+      />
+    </div>
+  );
+}
+
+function ModeNote({ mode }: { mode: MapMode }) {
+  return (
+    <p className="mt-1 text-xs text-muted-foreground">
+      Nota de {mode === "moradores" ? "moradores" : "visitantes"}
+    </p>
+  );
+}
+
+function NationalOverview({
+  reviews,
+  loading,
+  onSelect,
+}: {
+  reviews: { rating: number; target_state: UF }[];
+  loading: boolean;
+  onSelect: (uf: UF) => void;
+}) {
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-3" aria-busy="true">
+        <div className="h-10 w-1/2 animate-pulse rounded bg-secondary" />
+        <div className="h-40 animate-pulse rounded bg-secondary/60" />
+      </div>
+    );
+  }
+  const total = stats(reviews as never);
+  const byState = statsByState(reviews as never);
+  const ranked = UFS.filter((uf) => byState[uf].avg !== null).sort(
+    (a, b) => (byState[b].avg ?? 0) - (byState[a].avg ?? 0),
+  );
+  const noVotes = UFS.length - ranked.length;
+  const top = ranked.slice(0, 3);
+  // só mostra "Piores" quando não repete os estados de "Melhores"
+  const bottom = ranked.slice(3).slice(-3).reverse();
+
+  const Row = ({ uf }: { uf: UF }) => (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(uf)}
+        className="flex h-11 w-full items-center gap-3 border-b border-border text-left text-sm last:border-b-0 hover:text-foreground"
+      >
+        <span className="w-6 font-semibold">{uf}</span>
+        <span className="flex-1 truncate text-muted-foreground">{STATES[uf]}</span>
+        <span className="font-semibold tabular-nums" style={{ color: heatColor(byState[uf].avg) }}>
+          {formatAvg(byState[uf].avg)}
+        </span>
+      </button>
+    </li>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-end justify-between">
+        <div>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground">BR</p>
+          <h2 className="text-xl font-semibold">Brasil</h2>
+        </div>
+        <div className="text-right">
+          <p className="text-4xl font-bold leading-none tabular-nums">{formatAvg(total.avg)}</p>
+          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+            {total.count} votos · {noVotes} UFs sem nota
+          </p>
+        </div>
+      </div>
+      {ranked.length === 0 ? (
+        <p className="border-t border-border pt-6 text-sm text-muted-foreground">
+          Nenhuma avaliação ainda.
+        </p>
+      ) : (
+        <>
+          <section>
+            <h3 className="mb-1 text-xs font-medium text-muted-foreground">Melhores</h3>
+            <ul>{top.map((uf) => <Row key={uf} uf={uf} />)}</ul>
+          </section>
+          {bottom.length ? (
+            <section>
+              <h3 className="mb-1 text-xs font-medium text-muted-foreground">Piores</h3>
+              <ul>{bottom.map((uf) => <Row key={uf} uf={uf} />)}</ul>
+            </section>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function RankingSkeleton() {
+  return (
+    <div className="flex flex-col gap-2 pt-4" aria-busy="true">
+      {Array.from({ length: 10 }, (_, i) => (
+        <div key={i} className="h-10 animate-pulse rounded bg-secondary/60" />
+      ))}
+    </div>
+  );
+}

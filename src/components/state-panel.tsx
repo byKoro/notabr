@@ -1,0 +1,202 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Bar, BarChart, Cell, ResponsiveContainer, XAxis, YAxis } from "recharts";
+import { STATES, type UF } from "@/lib/states";
+import {
+  formatAvg,
+  heatColor,
+  isResident,
+  relativeTime,
+  stats,
+  type Review,
+} from "@/lib/reviews";
+import { cn } from "@/lib/utils";
+
+type Filter = "todas" | "moradores" | "visitantes" | "recentes";
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "todas", label: "Todas" },
+  { id: "moradores", label: "Moradores" },
+  { id: "visitantes", label: "Visitantes" },
+  { id: "recentes", label: "Recentes" },
+];
+
+const WEEK = 7 * 24 * 3_600_000;
+
+export function StateSummary({ uf, reviews }: { uf: UF; reviews: Review[] }) {
+  const s = stats(reviews);
+  return (
+    <div className="flex items-end justify-between gap-4 text-left">
+      <div className="min-w-0">
+        <p className="text-xs font-medium tracking-wide text-muted-foreground">{uf}</p>
+        <h2 className="truncate text-xl font-semibold leading-tight">{STATES[uf]}</h2>
+      </div>
+      <div className="text-right">
+        <p
+          className="text-4xl font-bold leading-none tabular-nums"
+          style={{ color: s.avg === null ? undefined : heatColor(s.avg) }}
+        >
+          {formatAvg(s.avg)}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          {s.count} {s.count === 1 ? "voto" : "votos"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Comparison({ reviews }: { reviews: Review[] }) {
+  const res = stats(reviews.filter(isResident));
+  const vis = stats(reviews.filter((r) => !isResident(r)));
+  const data = [
+    { name: "Moradores", avg: res.avg ?? 0, real: res.avg, count: res.count },
+    { name: "Visitantes", avg: vis.avg ?? 0, real: vis.avg, count: vis.count },
+  ];
+  return (
+    <section aria-label="Moradores vs. Visitantes">
+      <div className="grid grid-cols-[5.5rem_1fr_3.5rem] items-center gap-x-3 gap-y-2 text-sm">
+        {data.map((d) => (
+          <div key={d.name} className="contents">
+            <span className="text-muted-foreground">{d.name}</span>
+            <div className="h-2 overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full transition-[width] duration-500"
+                style={{ width: `${(d.avg / 10) * 100}%`, background: heatColor(d.real) }}
+              />
+            </div>
+            <span className="text-right tabular-nums">
+              <span className="font-semibold">{formatAvg(d.real)}</span>
+              <span className="text-xs text-muted-foreground"> ({d.count})</span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Distribution({ reviews }: { reviews: Review[] }) {
+  const data = useMemo(() => {
+    const counts = Array.from({ length: 10 }, (_, i) => ({ nota: i + 1, votos: 0 }));
+    for (const r of reviews) counts[r.rating - 1].votos++;
+    return counts;
+  }, [reviews]);
+  return (
+    <section aria-label="Distribuição das notas de 1 a 10" className="h-20">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 4, right: 0, bottom: 0, left: 0 }} barCategoryGap={3}>
+          <XAxis
+            dataKey="nota"
+            tickLine={false}
+            axisLine={false}
+            interval={0}
+            tick={{ fill: "#71717a", fontSize: 11 }}
+            height={16}
+          />
+          <YAxis hide allowDecimals={false} domain={[0, "dataMax"]} />
+          <Bar dataKey="votos" radius={[3, 3, 0, 0]} isAnimationActive={false}>
+            {data.map((d) => (
+              <Cell key={d.nota} fill={d.votos ? heatColor(d.nota) : "#27272a"} />
+            ))}
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </section>
+  );
+}
+
+function ReviewItem({ review }: { review: Review }) {
+  const resident = isResident(review);
+  return (
+    <li className="flex gap-3 border-b border-border py-3 last:border-b-0">
+      <span
+        className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary text-sm font-bold tabular-nums"
+        style={{ color: heatColor(review.rating) }}
+        aria-label={`Nota ${review.rating}`}
+      >
+        {review.rating}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span
+            className={cn(
+              "rounded px-1.5 py-0.5 font-medium",
+              resident ? "bg-secondary text-foreground" : "border border-border",
+            )}
+          >
+            {resident ? "Morador" : `De ${review.origin_state}`}
+          </span>
+          <time dateTime={review.created_at} className="tabular-nums">
+            {relativeTime(review.created_at)}
+          </time>
+        </div>
+        <p className="mt-1 text-sm leading-snug break-words text-foreground/90">{review.comment}</p>
+      </div>
+    </li>
+  );
+}
+
+export function StateDetails({ uf, reviews }: { uf: UF; reviews: Review[] }) {
+  const [filter, setFilter] = useState<Filter>("todas");
+
+  const feed = useMemo(() => {
+    const now = Date.now();
+    const list =
+      filter === "moradores"
+        ? reviews.filter(isResident)
+        : filter === "visitantes"
+          ? reviews.filter((r) => !isResident(r))
+          : filter === "recentes"
+            ? reviews.filter((r) => now - new Date(r.created_at).getTime() < WEEK)
+            : reviews;
+    return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [reviews, filter]);
+
+  if (reviews.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-1 py-10 text-center">
+        <p className="font-medium">Sem avaliações</p>
+        <p className="text-sm text-muted-foreground">Seja o primeiro a dar nota para {uf}.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Comparison reviews={reviews} />
+      <Distribution reviews={reviews} />
+
+      <section aria-label="Resenhas">
+        <div role="tablist" aria-label="Filtrar resenhas" className="flex gap-1.5 overflow-x-auto pb-1">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              role="tab"
+              aria-selected={filter === f.id}
+              onClick={() => setFilter(f.id)}
+              className={cn(
+                "h-9 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors",
+                filter === f.id
+                  ? "border-[#8b5cf6] bg-[#8b5cf6]/15 text-foreground"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {feed.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">Nada neste filtro.</p>
+        ) : (
+          <ul>
+            {feed.map((r) => (
+              <ReviewItem key={r.id} review={r} />
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
