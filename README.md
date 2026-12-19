@@ -7,7 +7,9 @@ Mapa de calor do Brasil com notas de 1 a 10 e resenhas curtas de moradores e vis
 ### 1. Banco (Supabase)
 1. Crie uma conta em supabase.com e um projeto novo (região São Paulo).
 2. Abra **SQL Editor**, cole todo o `supabase/schema.sql` e clique em **Run**.
-   Isso cria a tabela `reviews` vazia, as regras de segurança e o tempo real.
+   Isso cria a tabela `reviews` vazia, a view `state_stats` com as médias, as
+   regras de segurança e o tempo real. Pode rodar de novo sem perder dados
+   (é assim que se aplica uma mudança nova no arquivo).
 3. Em **Project Settings → API** (ou **Data API**), copie a **Project URL** e a
    chave **anon / publishable**. Essa chave é pública por natureza; quem protege
    o banco são as regras do SQL. Nunca use a chave `service_role`/secret no site.
@@ -47,9 +49,9 @@ react-hook-form + zod · sonner.
 public/br-states.json          TopoJSON dos estados (id = sigla AC–TO)
 src/lib/states.ts              27 UFs e nomes
 src/lib/reviews.ts             tipos, schema zod, médias, escala de calor, data relativa
-src/hooks/use-reviews.ts       leitura, envio e tempo real via Supabase
+src/hooks/use-reviews.ts       médias (view), resenhas paginadas, envio e tempo real
 src/lib/supabase.ts            cliente Supabase
-supabase/schema.sql            tabela, validações e regras de segurança
+supabase/schema.sql            tabela, view de médias, validações e regras de segurança
 .github/workflows/deploy.yml   build estático e publicação no Pages
 src/components/app-shell.tsx   header, layout desktop/mobile, drawer do estado
 src/components/brazil-map.tsx  mapa interativo + legenda
@@ -65,6 +67,10 @@ comentário (3–280 caracteres). O site só lê direto da tabela; avaliações 
 passam pela Edge Function `submit-review`, que confere o "não sou um robô"
 (Cloudflare Turnstile) antes de gravar. Editar ou apagar só pelo painel do
 Supabase (Table Editor).
+
+O site não baixa a tabela inteira: as médias e votos por estado vêm prontos da
+view `state_stats` (uma linha por estado) e as resenhas vêm de 30 em 30, já
+filtradas no banco (estado, Moradores/Visitantes, últimos 7 dias).
 
 Verificação "não sou um robô":
 - Chave pública: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` em `.env.production`.

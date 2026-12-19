@@ -21,13 +21,14 @@ import { StateDetails, StateSummary } from "@/components/state-panel";
 import { useReviews } from "@/hooks/use-reviews";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import {
-  filterByMode,
+  aggStats,
   formatAvg,
   heatColor,
-  stats,
+  nationalStats,
   statsByState,
   type MapMode,
   type ReviewInput,
+  type StateStats,
 } from "@/lib/reviews";
 import { STATES, UFS, type UF } from "@/lib/states";
 
@@ -47,23 +48,14 @@ const VIEWS: { id: View; label: string; Icon: typeof MapIcon }[] = [
 
 export function AppShell() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const { reviews, loading, status, addReview, retry } = useReviews();
+  const { stats, fresh, loading, status, addReview, retry } = useReviews();
   const [mode, setMode] = useState<MapMode>("geral");
   const [view, setView] = useState<View>("mapa");
   const [selected, setSelected] = useState<UF | null>(null);
   const [formOpen, setFormOpen] = useState(false);
 
-  const scoped = useMemo(() => (reviews ? filterByMode(reviews, mode) : []), [reviews, mode]);
-  const mapStats = useMemo(() => (reviews ? statsByState(scoped) : null), [reviews, scoped]);
-
-  const stateReviews = useMemo(
-    () => (reviews && selected ? reviews.filter((r) => r.target_state === selected) : []),
-    [reviews, selected],
-  );
-  const stateScoped = useMemo(
-    () => (selected ? scoped.filter((r) => r.target_state === selected) : []),
-    [scoped, selected],
-  );
+  const mapStats = useMemo(() => (stats ? statsByState(stats, mode) : null), [stats, mode]);
+  const selectedAgg = stats && selected ? stats[selected] : null;
 
   const handleSelect = useCallback((uf: UF) => {
     setSelected((cur) => (cur === uf ? null : uf));
@@ -174,18 +166,18 @@ export function AppShell() {
       <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1">
         {view === "feed" ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            {loading || !reviews ? (
+            {loading || !stats ? (
               <RankingSkeleton />
             ) : (
-              <ReviewFeed reviews={scoped} mode={mode} onOpenState={handleOpenState} />
+              <ReviewFeed stats={stats} fresh={fresh} mode={mode} onOpenState={handleOpenState} />
             )}
           </div>
         ) : view === "ranking" ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6 lg:px-4">
-            {loading || !reviews ? (
+            {loading || !stats ? (
               <RankingSkeleton />
             ) : (
-              <RankingTable reviews={reviews} mode={mode} onSelect={handleOpenState} />
+              <RankingTable stats={stats} mode={mode} onSelect={handleOpenState} />
             )}
           </div>
         ) : (
@@ -196,11 +188,11 @@ export function AppShell() {
 
             {isDesktop ? (
               <aside className="min-h-0 overflow-y-auto px-6 py-5">
-                {selected && reviews ? (
+                {selected && selectedAgg ? (
                   <div className="flex flex-col gap-5">
                     <div className="flex items-start gap-2">
                       <div className="flex-1">
-                        <StateSummary uf={selected} reviews={stateScoped} />
+                        <StateSummary uf={selected} stats={aggStats(selectedAgg, mode)} />
                       </div>
                       <Button
                         variant="ghost"
@@ -215,10 +207,14 @@ export function AppShell() {
                     <Button className="h-11 w-full text-base" onClick={() => setFormOpen(true)}>
                       Avaliar {selected}
                     </Button>
-                    <StateDetails key={selected} uf={selected} reviews={stateReviews} />
+                    <StateDetails key={selected} uf={selected} agg={selectedAgg} fresh={fresh} />
                   </div>
                 ) : (
-                  <NationalOverview reviews={scoped} loading={loading} onSelect={setSelected} />
+                  <NationalOverview
+                    byState={mapStats}
+                    total={stats ? nationalStats(stats, mode) : null}
+                    onSelect={setSelected}
+                  />
                 )}
               </aside>
             ) : null}
@@ -236,15 +232,15 @@ export function AppShell() {
           showSwipeHandle
         >
           <DrawerContent className="max-h-[85dvh]">
-            {selected && reviews ? (
+            {selected && selectedAgg ? (
               <>
                 <DrawerHeader className="text-left">
                   <DrawerTitle className="sr-only">{STATES[selected]}</DrawerTitle>
-                  <StateSummary uf={selected} reviews={stateScoped} />
+                  <StateSummary uf={selected} stats={aggStats(selectedAgg, mode)} />
                   {mode !== "geral" ? <ModeNote mode={mode} /> : null}
                 </DrawerHeader>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4">
-                  <StateDetails key={selected} uf={selected} reviews={stateReviews} />
+                  <StateDetails key={selected} uf={selected} agg={selectedAgg} fresh={fresh} />
                 </div>
                 <DrawerFooter className="border-t border-border pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
                   <Button className="h-12 w-full text-base" onClick={() => setFormOpen(true)}>
@@ -277,15 +273,15 @@ function ModeNote({ mode }: { mode: MapMode }) {
 }
 
 function NationalOverview({
-  reviews,
-  loading,
+  byState,
+  total,
   onSelect,
 }: {
-  reviews: { rating: number; target_state: UF }[];
-  loading: boolean;
+  byState: Record<UF, StateStats> | null;
+  total: StateStats | null;
   onSelect: (uf: UF) => void;
 }) {
-  if (loading) {
+  if (!byState || !total) {
     return (
       <div className="flex flex-col gap-3" aria-busy="true">
         <div className="h-10 w-1/2 animate-pulse rounded bg-secondary" />
@@ -293,8 +289,6 @@ function NationalOverview({
       </div>
     );
   }
-  const total = stats(reviews as never);
-  const byState = statsByState(reviews as never);
   const ranked = UFS.filter((uf) => byState[uf].avg !== null).sort(
     (a, b) => (byState[b].avg ?? 0) - (byState[a].avg ?? 0),
   );

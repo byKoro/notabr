@@ -31,33 +31,80 @@ export type ReviewInput = z.infer<typeof reviewSchema>;
 
 export const isResident = (r: Review) => r.origin_state === r.target_state;
 
-export function filterByMode(reviews: Review[], mode: MapMode) {
-  if (mode === "moradores") return reviews.filter(isResident);
-  if (mode === "visitantes") return reviews.filter((r) => !isResident(r));
-  return reviews;
-}
-
 export type StateStats = {
   avg: number | null;
   count: number;
 };
 
-export function stats(reviews: Review[]): StateStats {
-  if (reviews.length === 0) return { avg: null, count: 0 };
-  const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
-  return { avg: sum / reviews.length, count: reviews.length };
+/**
+ * Totais de um estado, como vêm da view state_stats do banco: votos e soma das
+ * notas de moradores e de visitantes, e quantos votos cada nota (1–10) recebeu.
+ */
+export type StateAgg = {
+  res_count: number;
+  res_sum: number;
+  vis_count: number;
+  vis_sum: number;
+  dist: number[]; // dist[0] = votos com nota 1 … dist[9] = nota 10
+};
+
+export type StatsMap = Record<UF, StateAgg>;
+
+export const emptyAgg = (): StateAgg => ({
+  res_count: 0,
+  res_sum: 0,
+  vis_count: 0,
+  vis_sum: 0,
+  dist: Array<number>(10).fill(0),
+});
+
+const avgOf = (sum: number, count: number): StateStats => ({
+  avg: count === 0 ? null : sum / count,
+  count,
+});
+
+/** Média e votos de um estado no recorte escolhido. */
+export function aggStats(a: StateAgg, mode: MapMode): StateStats {
+  if (mode === "moradores") return avgOf(a.res_sum, a.res_count);
+  if (mode === "visitantes") return avgOf(a.vis_sum, a.vis_count);
+  return avgOf(a.res_sum + a.vis_sum, a.res_count + a.vis_count);
 }
 
-export function statsByState(reviews: Review[]) {
-  const groups = new Map<UF, Review[]>();
-  for (const r of reviews) {
-    const list = groups.get(r.target_state) ?? [];
-    list.push(r);
-    groups.set(r.target_state, list);
-  }
+export function statsByState(map: StatsMap, mode: MapMode) {
   const out = {} as Record<UF, StateStats>;
-  for (const uf of UFS) out[uf] = stats(groups.get(uf) ?? []);
+  for (const uf of UFS) out[uf] = aggStats(map[uf], mode);
   return out;
+}
+
+/** Brasil inteiro: soma dos 27 estados (não é a média das médias). */
+export function nationalStats(map: StatsMap, mode: MapMode): StateStats {
+  const total = emptyAgg();
+  for (const uf of UFS) {
+    const a = map[uf];
+    total.res_count += a.res_count;
+    total.res_sum += a.res_sum;
+    total.vis_count += a.vis_count;
+    total.vis_sum += a.vis_sum;
+  }
+  return aggStats(total, mode);
+}
+
+/** Soma uma avaliação nova aos totais (usado no tempo real e no envio). */
+export function addToStats(map: StatsMap, r: Review): StatsMap {
+  const a = map[r.target_state];
+  const resident = isResident(r);
+  const dist = [...a.dist];
+  dist[r.rating - 1]++;
+  return {
+    ...map,
+    [r.target_state]: {
+      res_count: a.res_count + (resident ? 1 : 0),
+      res_sum: a.res_sum + (resident ? r.rating : 0),
+      vis_count: a.vis_count + (resident ? 0 : 1),
+      vis_sum: a.vis_sum + (resident ? 0 : r.rating),
+      dist,
+    },
+  };
 }
 
 /** Escala de calor da spec. */

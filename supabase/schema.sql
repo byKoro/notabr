@@ -43,3 +43,42 @@ begin
   alter publication supabase_realtime add table public.reviews;
 exception when duplicate_object then null;
 end $$;
+
+-- ---------------------------------------------------------------------------
+-- Médias e feed paginado
+-- O site não baixa mais todas as avaliações: as médias por estado vêm prontas
+-- da view state_stats (27 linhas) e as resenhas vêm em páginas de 30.
+
+-- Morador = avaliou o próprio estado. Coluna calculada pelo banco, para o
+-- feed poder filtrar Moradores/Visitantes direto na consulta.
+alter table public.reviews
+  add column if not exists is_resident boolean
+  generated always as (origin_state = target_state) stored;
+
+-- Feed geral: mais recentes primeiro (id desempata avaliações no mesmo instante).
+create index if not exists reviews_created_id_idx
+  on public.reviews (created_at desc, id desc);
+
+-- Uma linha por estado avaliado: votos e soma das notas de moradores e de
+-- visitantes (a média de qualquer recorte sai de soma ÷ votos) e quantos votos
+-- cada nota de 1 a 10 recebeu. security_invoker: respeita a RLS da tabela.
+create or replace view public.state_stats
+with (security_invoker = true) as
+select
+  target_state,
+  count(*) filter (where is_resident)::int                as res_count,
+  coalesce(sum(rating) filter (where is_resident), 0)::int     as res_sum,
+  count(*) filter (where not is_resident)::int            as vis_count,
+  coalesce(sum(rating) filter (where not is_resident), 0)::int as vis_sum,
+  array[
+    count(*) filter (where rating = 1), count(*) filter (where rating = 2),
+    count(*) filter (where rating = 3), count(*) filter (where rating = 4),
+    count(*) filter (where rating = 5), count(*) filter (where rating = 6),
+    count(*) filter (where rating = 7), count(*) filter (where rating = 8),
+    count(*) filter (where rating = 9), count(*) filter (where rating = 10)
+  ]::int[]                                                as dist
+from public.reviews
+group by target_state;
+
+revoke all on public.state_stats from anon, authenticated;
+grant select on public.state_stats to anon, authenticated;

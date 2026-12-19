@@ -19,15 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { STATES, UFS, type UF } from "@/lib/states";
-import {
-  filterByMode,
-  formatAvg,
-  heatColor,
-  isResident,
-  stats,
-  type MapMode,
-  type Review,
-} from "@/lib/reviews";
+import { aggStats, formatAvg, heatColor, type MapMode, type StatsMap } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
 
 type Row = {
@@ -50,31 +42,29 @@ const nullsLast = (a: number | null, b: number | null, desc: boolean) => {
 };
 
 export function RankingTable({
-  reviews,
+  stats,
   mode,
   onSelect,
 }: {
-  reviews: Review[];
+  stats: StatsMap;
   mode: MapMode;
   onSelect: (uf: UF) => void;
 }) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "avg", desc: true }]);
 
   const data = useMemo<Row[]>(() => {
-    const scoped = filterByMode(reviews, mode);
     return UFS.map((uf) => {
-      const all = reviews.filter((r) => r.target_state === uf);
-      const s = stats(scoped.filter((r) => r.target_state === uf));
+      const s = aggStats(stats[uf], mode);
       return {
         uf,
         name: STATES[uf],
         avg: s.avg,
         count: s.count,
-        resAvg: stats(all.filter(isResident)).avg,
-        visAvg: stats(all.filter((r) => !isResident(r))).avg,
+        resAvg: aggStats(stats[uf], "moradores").avg,
+        visAvg: aggStats(stats[uf], "visitantes").avg,
       };
     });
-  }, [reviews, mode]);
+  }, [stats, mode]);
 
   const columns = useMemo(
     () => [
