@@ -3,13 +3,17 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, Cell, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import { STATES, type UF } from "@/lib/states";
+import { Button } from "@/components/ui/button";
+import { usePagedReviews } from "@/hooks/use-reviews";
 import {
+  aggStats,
   formatAvg,
   heatColor,
   isResident,
   relativeTime,
-  stats,
   type Review,
+  type StateAgg,
+  type StateStats,
 } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
 
@@ -22,10 +26,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "recentes", label: "Recentes" },
 ];
 
-const WEEK = 7 * 24 * 3_600_000;
-
-export function StateSummary({ uf, reviews }: { uf: UF; reviews: Review[] }) {
-  const s = stats(reviews);
+export function StateSummary({ uf, stats: s }: { uf: UF; stats: StateStats }) {
   return (
     <div className="flex items-end justify-between gap-4 text-left">
       <div className="min-w-0">
@@ -47,9 +48,9 @@ export function StateSummary({ uf, reviews }: { uf: UF; reviews: Review[] }) {
   );
 }
 
-function Comparison({ reviews }: { reviews: Review[] }) {
-  const res = stats(reviews.filter(isResident));
-  const vis = stats(reviews.filter((r) => !isResident(r)));
+function Comparison({ agg }: { agg: StateAgg }) {
+  const res = aggStats(agg, "moradores");
+  const vis = aggStats(agg, "visitantes");
   const data = [
     { name: "Moradores", avg: res.avg ?? 0, real: res.avg, count: res.count },
     { name: "Visitantes", avg: vis.avg ?? 0, real: vis.avg, count: vis.count },
@@ -77,12 +78,8 @@ function Comparison({ reviews }: { reviews: Review[] }) {
   );
 }
 
-function Distribution({ reviews }: { reviews: Review[] }) {
-  const data = useMemo(() => {
-    const counts = Array.from({ length: 10 }, (_, i) => ({ nota: i + 1, votos: 0 }));
-    for (const r of reviews) counts[r.rating - 1].votos++;
-    return counts;
-  }, [reviews]);
+function Distribution({ dist }: { dist: number[] }) {
+  const data = useMemo(() => dist.map((votos, i) => ({ nota: i + 1, votos })), [dist]);
   return (
     <section aria-label="Distribuição das notas de 1 a 10" className="h-20">
       <ResponsiveContainer width="100%" height="100%">
@@ -155,23 +152,27 @@ export function ReviewItem({
   );
 }
 
-export function StateDetails({ uf, reviews }: { uf: UF; reviews: Review[] }) {
+export function StateDetails({
+  uf,
+  agg,
+  fresh,
+}: {
+  uf: UF;
+  agg: StateAgg;
+  /** Avaliações que chegaram com o site aberto. */
+  fresh: Review[];
+}) {
   const [filter, setFilter] = useState<Filter>("todas");
+  const { reviews: feed, hasMore, loading, error, loadMore, retry } = usePagedReviews(
+    {
+      target: uf,
+      resident: filter === "moradores" ? true : filter === "visitantes" ? false : undefined,
+      recent: filter === "recentes",
+    },
+    fresh,
+  );
 
-  const feed = useMemo(() => {
-    const now = Date.now();
-    const list =
-      filter === "moradores"
-        ? reviews.filter(isResident)
-        : filter === "visitantes"
-          ? reviews.filter((r) => !isResident(r))
-          : filter === "recentes"
-            ? reviews.filter((r) => now - new Date(r.created_at).getTime() < WEEK)
-            : reviews;
-    return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  }, [reviews, filter]);
-
-  if (reviews.length === 0) {
+  if (agg.res_count + agg.vis_count === 0) {
     return (
       <div className="flex flex-col items-center gap-1 py-10 text-center">
         <p className="font-medium">Sem avaliações</p>
@@ -182,8 +183,8 @@ export function StateDetails({ uf, reviews }: { uf: UF; reviews: Review[] }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <Comparison reviews={reviews} />
-      <Distribution reviews={reviews} />
+      <Comparison agg={agg} />
+      <Distribution dist={agg.dist} />
 
       <section aria-label="Resenhas">
         <div role="tablist" aria-label="Filtrar resenhas" className="flex gap-1.5 overflow-x-auto pb-1">
@@ -204,7 +205,13 @@ export function StateDetails({ uf, reviews }: { uf: UF; reviews: Review[] }) {
             </button>
           ))}
         </div>
-        {feed.length === 0 ? (
+        {feed.length === 0 && loading ? (
+          <div className="flex flex-col gap-2 pt-3" aria-busy="true">
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i} className="h-14 animate-pulse rounded bg-secondary/60" />
+            ))}
+          </div>
+        ) : feed.length === 0 && !error ? (
           <p className="py-6 text-center text-sm text-muted-foreground">Nada neste filtro.</p>
         ) : (
           <ul>
@@ -213,6 +220,23 @@ export function StateDetails({ uf, reviews }: { uf: UF; reviews: Review[] }) {
             ))}
           </ul>
         )}
+        {error ? (
+          <div className="mt-3 flex items-center justify-center gap-3 text-sm text-muted-foreground">
+            Não foi possível carregar.
+            <Button variant="outline" className="h-9" onClick={retry}>
+              Tentar de novo
+            </Button>
+          </div>
+        ) : hasMore ? (
+          <Button
+            variant="outline"
+            className="mt-3 h-11 w-full lg:h-9"
+            disabled={loading}
+            onClick={loadMore}
+          >
+            {loading ? "Carregando…" : "Mostrar mais"}
+          </Button>
+        ) : null}
       </section>
     </div>
   );

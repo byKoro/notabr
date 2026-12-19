@@ -1,13 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { Review, ReviewInput } from "@/lib/reviews";
-import { isUF } from "@/lib/states";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  addToStats,
+  emptyAgg,
+  isResident,
+  type Review,
+  type ReviewInput,
+  type StateAgg,
+  type StatsMap,
+} from "@/lib/reviews";
+import { UFS, isUF, type UF } from "@/lib/states";
 import { supabase } from "@/lib/supabase";
 
 const COLUMNS = "id, target_state, origin_state, rating, comment, created_at";
-// O Supabase devolve no máximo 1000 linhas por consulta: paginamos até acabar.
-const PAGE = 1000;
+/** Resenhas por página no feed e no painel do estado. */
+export const FEED_PAGE = 30;
 
 function toReview(row: Record<string, unknown>): Review | null {
   if (!isUF(row.target_state) || !isUF(row.origin_state)) return null;
@@ -22,44 +30,68 @@ function toReview(row: Record<string, unknown>): Review | null {
   };
 }
 
-function mergeNew(list: Review[], incoming: Review) {
-  return list.some((r) => r.id === incoming.id) ? list : [incoming, ...list];
+function toStatsMap(rows: Record<string, unknown>[]): StatsMap {
+  const map = {} as StatsMap;
+  for (const uf of UFS) map[uf] = emptyAgg();
+  for (const row of rows) {
+    if (!isUF(row.target_state)) continue;
+    const dist = Array.isArray(row.dist) ? row.dist.map(Number) : [];
+    const agg: StateAgg = {
+      res_count: Number(row.res_count) || 0,
+      res_sum: Number(row.res_sum) || 0,
+      vis_count: Number(row.vis_count) || 0,
+      vis_sum: Number(row.vis_sum) || 0,
+      dist: dist.length === 10 ? dist : emptyAgg().dist,
+    };
+    map[row.target_state] = agg;
+  }
+  return map;
+}
+
+/** Mais recentes primeiro; id desempata avaliações do mesmo instante. */
+function newestFirst(a: Review, b: Review) {
+  const d = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  return d || b.id.localeCompare(a.id);
 }
 
 export type ReviewsStatus = "loading" | "ready" | "error" | "unconfigured";
 
+/**
+ * Médias por estado (view state_stats, 27 linhas) e as avaliações que
+ * chegaram enquanto o site está aberto. As resenhas em si vêm paginadas por
+ * usePagedReviews.
+ */
 export function useReviews() {
-  const [reviews, setReviews] = useState<Review[] | null>(null);
+  const [stats, setStats] = useState<StatsMap | null>(null);
+  const [fresh, setFresh] = useState<Review[]>([]);
   const [status, setStatus] = useState<ReviewsStatus>(supabase ? "loading" : "unconfigured");
+  // ids já somados às médias, para não contar duas vezes o próprio envio
+  // (que volta também pelo tempo real)
+  const seen = useRef(new Set<string>());
 
   const load = useCallback(async () => {
     if (!supabase) return;
     setStatus("loading");
-    const all: Review[] = [];
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
-        .from("reviews")
-        .select(COLUMNS)
-        .order("created_at", { ascending: false })
-        .range(from, from + PAGE - 1);
-      if (error) {
-        setStatus("error");
-        setReviews((prev) => prev ?? []);
-        return;
-      }
-      for (const row of data ?? []) {
-        const r = toReview(row);
-        if (r) all.push(r);
-      }
-      if (!data || data.length < PAGE) break;
+    const { data, error } = await supabase.from("state_stats").select("*");
+    if (error) {
+      setStatus("error");
+      setStats((prev) => prev ?? toStatsMap([]));
+      return;
     }
-    setReviews(all);
+    setStats(toStatsMap(data ?? []));
     setStatus("ready");
+  }, []);
+
+  const receive = useCallback((r: Review) => {
+    if (seen.current.has(r.id)) return;
+    seen.current.add(r.id);
+    setStats((prev) => (prev ? addToStats(prev, r) : prev));
+    setFresh((prev) => (prev.some((x) => x.id === r.id) ? prev : [r, ...prev]));
   }, []);
 
   useEffect(() => {
     if (!supabase) {
-      setReviews([]);
+      setStats(toStatsMap([]));
       return;
     }
     load();
@@ -72,7 +104,7 @@ export function useReviews() {
         { event: "INSERT", schema: "public", table: "reviews" },
         (payload) => {
           const r = toReview(payload.new as Record<string, unknown>);
-          if (r) setReviews((prev) => mergeNew(prev ?? [], r));
+          if (r) receive(r);
         },
       )
       .subscribe();
@@ -80,7 +112,7 @@ export function useReviews() {
     return () => {
       supabase?.removeChannel(channel);
     };
-  }, [load]);
+  }, [load, receive]);
 
   /**
    * Envia a avaliação pela função submit-review, que confere o "não sou um robô"
@@ -88,30 +120,132 @@ export function useReviews() {
    * só libera leitura (supabase/schema.sql).
    * Lança erro se falhar, para o formulário continuar aberto.
    */
-  const addReview = useCallback(async (input: ReviewInput, token: string | null) => {
-    if (!supabase) throw new Error("Banco não configurado");
-    const payload = { ...input, comment: input.comment.trim() };
+  const addReview = useCallback(
+    async (input: ReviewInput, token: string | null) => {
+      if (!supabase) throw new Error("Banco não configurado");
+      const payload = { ...input, comment: input.comment.trim() };
 
-    const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-review`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
-      },
-      body: JSON.stringify({ ...payload, token: token ?? "" }),
-    });
-    const row = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(row?.error ?? "Falha ao enviar");
-    const r = toReview(row);
-    if (r) setReviews((prev) => mergeNew(prev ?? [], r));
-    return r;
-  }, []);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-review`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
+        },
+        body: JSON.stringify({ ...payload, token: token ?? "" }),
+      });
+      const row = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(row?.error ?? "Falha ao enviar");
+      const r = toReview(row);
+      if (r) receive(r);
+      return r;
+    },
+    [receive],
+  );
 
   return {
-    reviews,
+    stats,
+    fresh,
     status,
-    loading: reviews === null || (status === "loading" && (reviews?.length ?? 0) === 0),
+    loading: stats === null,
     addReview,
     retry: load,
   };
+}
+
+export type ReviewFilter = {
+  target?: UF;
+  /** true: só moradores; false: só visitantes; vazio: todos. */
+  resident?: boolean;
+  /** Só dos últimos 7 dias. */
+  recent?: boolean;
+};
+
+const WEEK = 7 * 24 * 3_600_000;
+
+function matches(r: Review, f: ReviewFilter, since: number | null) {
+  if (f.target && r.target_state !== f.target) return false;
+  if (f.resident !== undefined && isResident(r) !== f.resident) return false;
+  if (since !== null && new Date(r.created_at).getTime() < since) return false;
+  return true;
+}
+
+/**
+ * Resenhas em páginas de FEED_PAGE, mais recentes primeiro, já filtradas no
+ * banco. Usa cursor (created_at, id) em vez de offset, para que avaliações
+ * novas no topo não façam a próxima página repetir itens. As que chegam ao
+ * vivo (fresh) entram no topo se passarem no filtro.
+ */
+export function usePagedReviews(filter: ReviewFilter, fresh: Review[]) {
+  const { target, resident, recent } = filter;
+  const [pages, setPages] = useState<Review[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [since, setSince] = useState<number | null>(null);
+  const request = useRef(0);
+
+  const fetchPage = useCallback(
+    async (after: Review | null, sinceMs: number | null) => {
+      if (!supabase) {
+        setLoading(false);
+        return;
+      }
+      const id = ++request.current;
+      setLoading(true);
+      setError(false);
+
+      let q = supabase.from("reviews").select(COLUMNS);
+      if (target) q = q.eq("target_state", target);
+      if (resident !== undefined) q = q.eq("is_resident", resident);
+      if (sinceMs !== null) q = q.gte("created_at", new Date(sinceMs).toISOString());
+      if (after) {
+        const c = `"${after.created_at}"`;
+        q = q.or(`created_at.lt.${c},and(created_at.eq.${c},id.lt.${after.id})`);
+      }
+      // uma a mais só para saber se existe próxima página
+      const { data, error } = await q
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(FEED_PAGE + 1);
+
+      if (id !== request.current) return; // filtro mudou no meio do caminho
+      setLoading(false);
+      if (error) {
+        setError(true);
+        return;
+      }
+      const rows = (data ?? []).map(toReview).filter((r): r is Review => r !== null);
+      setHasMore(rows.length > FEED_PAGE);
+      const page = rows.slice(0, FEED_PAGE);
+      setPages((prev) => (after ? [...prev, ...page] : page));
+    },
+    [target, resident],
+  );
+
+  // filtro novo: recomeça da primeira página
+  useEffect(() => {
+    const sinceMs = recent ? Date.now() - WEEK : null;
+    setSince(sinceMs);
+    setPages([]);
+    setHasMore(false);
+    fetchPage(null, sinceMs);
+  }, [fetchPage, recent]);
+
+  const list = useMemo(() => {
+    const extra = fresh.filter(
+      (r) => matches(r, { target, resident }, since) && !pages.some((p) => p.id === r.id),
+    );
+    return extra.length ? [...extra, ...pages].sort(newestFirst) : pages;
+  }, [fresh, pages, target, resident, since]);
+
+  const loadMore = useCallback(() => {
+    if (loading) return;
+    fetchPage(pages[pages.length - 1] ?? null, since);
+  }, [fetchPage, loading, pages, since]);
+
+  const retry = useCallback(() => {
+    fetchPage(pages[pages.length - 1] ?? null, since);
+  }, [fetchPage, pages, since]);
+
+  return { reviews: list, hasMore, loading, error, loadMore, retry };
 }
