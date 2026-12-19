@@ -2,14 +2,12 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { siteUrl } from "@/lib/site";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
-// Endereço público do site (o workflow do GitHub Pages preenche sozinho;
-// com domínio próprio vira https://seu-dominio).
-const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://bykoro.github.io/notabr").replace(/\/$/, "");
 
 const title = "NotaBR — qual nota o seu estado merece?";
 const description = "Moradores e visitantes dão nota de 1 a 10 para os 27 estados do Brasil.";

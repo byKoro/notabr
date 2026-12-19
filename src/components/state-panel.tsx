@@ -26,12 +26,21 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "recentes", label: "Recentes" },
 ];
 
-export function StateSummary({ uf, stats: s }: { uf: UF; stats: StateStats }) {
+export function StateSummary({
+  uf,
+  stats: s,
+  as: Heading = "h2",
+}: {
+  uf: UF;
+  stats: StateStats;
+  /** Na página do estado o nome é o título principal (h1). */
+  as?: "h1" | "h2";
+}) {
   return (
     <div className="flex items-end justify-between gap-4 text-left">
       <div className="min-w-0">
         <p className="text-xs font-medium tracking-wide text-muted-foreground">{uf}</p>
-        <h2 className="truncate text-xl font-semibold leading-tight">{STATES[uf]}</h2>
+        <Heading className="truncate text-xl font-semibold leading-tight">{STATES[uf]}</Heading>
       </div>
       <div className="text-right">
         <p
