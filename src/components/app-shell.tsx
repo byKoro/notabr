@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { BrazilMap } from "@/components/brazil-map";
 import { RankingTable } from "@/components/ranking-table";
 import { ReviewFeed } from "@/components/review-feed";
+import { LiveFeed } from "@/components/live-feed";
 import { ReviewForm } from "@/components/review-form";
 import { StateDetails, StateSummary } from "@/components/state-panel";
 import { useReviews } from "@/hooks/use-reviews";
@@ -201,7 +202,7 @@ export function AppShell() {
             </section>
 
             {isDesktop ? (
-              <aside className="min-h-0 overflow-y-auto px-6 py-5">
+              <aside className="flex min-h-0 flex-col overflow-y-auto px-6 py-5">
                 {selected && selectedAgg ? (
                   <div className="flex flex-col gap-5">
                     <div className="flex items-start gap-2">
@@ -229,6 +230,9 @@ export function AppShell() {
                     byState={mapStats}
                     total={stats ? nationalStats(stats, mode) : null}
                     onSelect={setSelected}
+                    feed={
+                      <LiveFeed fresh={fresh} mode={mode} onOpenState={handleOpenState} />
+                    }
                   />
                 )}
               </aside>
@@ -305,10 +309,13 @@ function NationalOverview({
   byState,
   total,
   onSelect,
+  feed,
 }: {
   byState: Record<UF, StateStats> | null;
   total: StateStats | null;
   onSelect: (uf: UF) => void;
+  /** Comentários rolando embaixo de Melhores e Piores. */
+  feed: React.ReactNode;
 }) {
   if (!byState || !total) {
     return (
@@ -343,7 +350,7 @@ function NationalOverview({
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-6">
       <div className="flex items-end justify-between">
         <div>
           <p className="text-xs font-medium tracking-wide text-muted-foreground">BR</p>
@@ -372,6 +379,7 @@ function NationalOverview({
               <ul>{bottom.map((uf) => <Row key={uf} uf={uf} />)}</ul>
             </section>
           ) : null}
+          {feed}
         </>
       )}
     </div>
