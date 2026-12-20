@@ -1,5 +1,6 @@
 // Recebe uma avaliação do site, confere o "não sou um robô" (Cloudflare Turnstile)
-// e só então grava no banco. Também recebe respostas e reações 👍/👎 às avaliações. O navegador não consegue gravar direto na tabela.
+// e só então grava no banco. Também recebe respostas e reações 👍/👎 às
+// avaliações. O navegador não consegue gravar direto na tabela.
 // A lógica fica em handler.ts (testada em handler.test.ts); aqui só ligamos
 // os segredos, o fetch e o banco de verdade.
 //
@@ -31,11 +32,11 @@ Deno.serve(
         })
         .select("id, target_state, origin_state, rating, comment, created_at")
         .single(),
-    insertReply: (key, reviewId, comment) =>
+    insertReply: (key, reviewId, comment, origin) =>
       db(key)
         .from("review_replies")
-        .insert({ review_id: reviewId, comment })
-        .select("id, review_id, comment, created_at")
+        .insert({ review_id: reviewId, comment, origin_state: origin })
+        .select("id, review_id, origin_state, comment, created_at")
         .single(),
     // react_review devolve as contagens novas, ou nenhuma linha se a avaliação não existe
     reactReview: (key, voter, reviewId, value) =>

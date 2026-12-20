@@ -12,7 +12,7 @@ const ROW = {
 
 const DEVICE = "0b5d6c1e-8f2a-4c3b-9d7e-1a2b3c4d5e6f";
 const REVIEW_ID = "7f3e2a10-5b4c-4d3e-8f9a-0b1c2d3e4f5a";
-const REPLY = { id: "r1", review_id: REVIEW_ID, comment: "Concordo", created_at: "2026-12-20T00:00:00Z" };
+const REPLY = { id: "r1", review_id: REVIEW_ID, origin_state: "SP", comment: "Concordo", created_at: "2026-12-20T00:00:00Z" };
 
 const VALID = {
   target_state: "BA",
@@ -213,19 +213,27 @@ describe("adminKey", () => {
 });
 
 describe("submit-review: respostas", () => {
-  const VALID_REPLY = { action: "reply", review_id: REVIEW_ID, comment: "  Concordo  ", token: "tok" };
+  const VALID_REPLY = {
+    action: "reply",
+    review_id: REVIEW_ID,
+    origin_state: "SP",
+    comment: "  Concordo  ",
+    token: "tok",
+  };
 
   it("grava a resposta sem espaços nas pontas", async () => {
     const { handler, insertReply, insertReview } = setup();
     const res = await handler(post(VALID_REPLY));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(REPLY);
-    expect(insertReply).toHaveBeenCalledWith("service", REVIEW_ID, "Concordo");
+    expect(insertReply).toHaveBeenCalledWith("service", REVIEW_ID, "Concordo", "SP");
     expect(insertReview).not.toHaveBeenCalled();
   });
 
   it.each([
     ["id inválido", { review_id: "abc" }, 400],
+    ["sem estado", { origin_state: undefined }, 400],
+    ["estado inválido", { origin_state: "XX" }, 400],
     ["resposta curta", { comment: " oi " }, 400],
     ["resposta longa", { comment: "a".repeat(281) }, 400],
     ["sem token", { token: "" }, 403],

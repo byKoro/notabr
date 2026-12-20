@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Reply } from "./reviews";
+import { isUF, type UF } from "./states";
 import { deviceId } from "./daily-limit";
 import { supabase } from "./supabase";
 
@@ -98,15 +99,22 @@ function toReply(row: Record<string, unknown>): Reply | null {
   return {
     id: String(row.id),
     review_id: String(row.review_id),
+    origin_state: isUF(row.origin_state) ? row.origin_state : null,
     comment: row.comment,
     created_at: String(row.created_at),
   };
 }
 
-export async function sendReply(reviewId: string, comment: string, token: string | null) {
+export async function sendReply(
+  reviewId: string,
+  origin: UF,
+  comment: string,
+  token: string | null,
+) {
   const row = await callFunction({
     action: "reply",
     review_id: reviewId,
+    origin_state: origin,
     comment: comment.trim(),
     token: token ?? "",
   });
@@ -120,10 +128,30 @@ export async function fetchReplies(reviewId: string): Promise<Reply[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from("review_replies")
-    .select("id, review_id, comment, created_at")
+    .select("id, review_id, origin_state, comment, created_at")
     .eq("review_id", reviewId)
     .order("created_at", { ascending: true })
     .limit(200);
   if (error) throw new Error("Não foi possível carregar as respostas");
   return (data ?? []).map(toReply).filter((r): r is Reply => r !== null);
+}
+
+const ORIGIN_KEY = "notabr:origem";
+
+/** Último estado que a pessoa disse ser o dela, para não perguntar toda vez. */
+export function savedOrigin(): UF | "" {
+  try {
+    const v = localStorage.getItem(ORIGIN_KEY);
+    return isUF(v) ? v : "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveOrigin(uf: UF) {
+  try {
+    localStorage.setItem(ORIGIN_KEY, uf);
+  } catch {
+    /* sem localStorage: só não lembra */
+  }
 }
