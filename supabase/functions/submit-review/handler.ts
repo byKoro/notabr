@@ -36,7 +36,17 @@ export type Deps = {
    * hash do código do aparelho: o banco recusa (23505) um segundo voto no mesmo estado no mesmo dia.
    */
   insertReview: (key: string, review: NewReview, voter: string | null) => Promise<InsertResult>;
+  /** Grava uma resposta a uma avaliação e devolve a linha criada. */
+  insertReply: (key: string, reviewId: string, comment: string) => Promise<InsertResult>;
+  /**
+   * Marca o voto do aparelho (1, -1 ou 0 para tirar) e devolve as contagens
+   * novas, ou data nulo se a avaliação não existe.
+   */
+  reactReview: (key: string, voter: string, reviewId: string, value: number) => Promise<InsertResult>;
 };
+
+/** Código do Postgres para chave estrangeira inválida: a avaliação não existe. */
+export const FOREIGN_KEY_VIOLATION = "23503";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -56,6 +66,8 @@ export function adminKey(env: Deps["env"]): string | undefined {
 
 /** Código do aparelho: um UUID que o site cria e guarda no navegador. */
 export const DEVICE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** As avaliações também têm UUID como id. */
+const UUID_RE = DEVICE_RE;
 
 /**
  * Identifica o aparelho sem guardar o código dele: HMAC-SHA256 do código com um
@@ -104,6 +116,10 @@ export function createHandler(deps: Deps) {
     }
     if (!body || typeof body !== "object") return json(400, { error: "Corpo inválido" });
 
+    // Sem action (ou "review"): avaliação nova, como sempre foi.
+    if (body.action === "reply") return reply(deps, req, body);
+    if (body.action === "react") return react(deps, body);
+
     const target = String(body.target_state ?? "");
     const origin = String(body.origin_state ?? "");
     const rating = Number(body.rating);
@@ -121,11 +137,7 @@ export function createHandler(deps: Deps) {
     }
     if (!token) return json(403, { error: "Confirme que você não é um robô" });
 
-    const ip =
-      req.headers.get("cf-connecting-ip") ??
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      null;
-    const human = await verifyHuman(deps, token, ip);
+    const human = await verifyHuman(deps, token, clientIp(req));
     if (!human.ok) {
       return json(403, { error: "Verificação falhou, tente de novo", reason: human.reason });
     }
@@ -148,4 +160,61 @@ export function createHandler(deps: Deps) {
     if (error) return json(500, { error: "Não foi possível salvar" });
     return json(200, data);
   };
+}
+
+function clientIp(req: Request) {
+  return (
+    req.headers.get("cf-connecting-ip") ??
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    null
+  );
+}
+
+/** Resposta a uma avaliação: texto de 3 a 280 caracteres e "não sou um robô". */
+async function reply(deps: Deps, req: Request, body: Record<string, unknown>) {
+  const reviewId = String(body.review_id ?? "");
+  const comment = String(body.comment ?? "").trim();
+  const token = String(body.token ?? "");
+
+  if (!UUID_RE.test(reviewId)) return json(400, { error: "Avaliação inválida" });
+  if (comment.length < 3 || comment.length > 280) {
+    return json(400, { error: "Resposta deve ter de 3 a 280 caracteres" });
+  }
+  if (!token) return json(403, { error: "Confirme que você não é um robô" });
+
+  const human = await verifyHuman(deps, token, clientIp(req));
+  if (!human.ok) {
+    return json(403, { error: "Verificação falhou, tente de novo", reason: human.reason });
+  }
+
+  const key = adminKey(deps.env);
+  if (!key) return json(500, { error: "Servidor sem chave configurada" });
+
+  const { data, error } = await deps.insertReply(key, reviewId.toLowerCase(), comment);
+  if (error?.code === FOREIGN_KEY_VIOLATION) return json(404, { error: "Avaliação não encontrada" });
+  if (error) return json(500, { error: "Não foi possível salvar" });
+  return json(200, data);
+}
+
+/**
+ * Reação 👍 (1) ou 👎 (-1), ou 0 para tirar. Um voto por aparelho por avaliação,
+ * pelo mesmo hash do limite diário. Sem "não sou um robô", para ser um clique só.
+ */
+async function react(deps: Deps, body: Record<string, unknown>) {
+  const reviewId = String(body.review_id ?? "");
+  const value = body.value;
+  const device = typeof body.device === "string" && DEVICE_RE.test(body.device) ? body.device : null;
+
+  if (!UUID_RE.test(reviewId)) return json(400, { error: "Avaliação inválida" });
+  if (value !== 1 && value !== -1 && value !== 0) return json(400, { error: "Reação inválida" });
+  if (!device) return json(400, { error: "Aparelho inválido" });
+
+  const key = adminKey(deps.env);
+  if (!key) return json(500, { error: "Servidor sem chave configurada" });
+
+  const voter = (await voterHash(device, deps.env("VOTER_HASH_SECRET") || key))!;
+  const { data, error } = await deps.reactReview(key, voter, reviewId.toLowerCase(), value as number);
+  if (error) return json(500, { error: "Não foi possível salvar" });
+  if (!data) return json(404, { error: "Avaliação não encontrada" });
+  return json(200, data);
 }

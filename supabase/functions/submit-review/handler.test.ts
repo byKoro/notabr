@@ -11,6 +11,8 @@ const ROW = {
 };
 
 const DEVICE = "0b5d6c1e-8f2a-4c3b-9d7e-1a2b3c4d5e6f";
+const REVIEW_ID = "7f3e2a10-5b4c-4d3e-8f9a-0b1c2d3e4f5a";
+const REPLY = { id: "r1", review_id: REVIEW_ID, comment: "Concordo", created_at: "2026-12-20T00:00:00Z" };
 
 const VALID = {
   target_state: "BA",
@@ -20,19 +22,34 @@ const VALID = {
   token: "tok",
 };
 
-function setup(over: { env?: Record<string, string>; turnstile?: unknown; fetchThrows?: boolean; insert?: Deps["insertReview"] } = {}) {
+function setup(
+  over: {
+    env?: Record<string, string>;
+    turnstile?: unknown;
+    fetchThrows?: boolean;
+    insert?: Deps["insertReview"];
+    reply?: Deps["insertReply"];
+    react?: Deps["reactReview"];
+  } = {},
+) {
   const env = { TURNSTILE_SECRET_KEY: "segredo", SUPABASE_SERVICE_ROLE_KEY: "service", ...over.env };
   const fetchMock = vi.fn(async () => {
     if (over.fetchThrows) throw new Error("rede");
     return new Response(JSON.stringify(over.turnstile ?? { success: true }));
   });
   const insertReview = vi.fn(over.insert ?? (async () => ({ data: ROW, error: null })));
+  const insertReply = vi.fn(over.reply ?? (async () => ({ data: REPLY, error: null })));
+  const reactReview = vi.fn(
+    over.react ?? (async () => ({ data: { up_count: 1, down_count: 0 }, error: null })),
+  );
   const handler = createHandler({
     env: (k) => env[k as keyof typeof env],
     fetch: fetchMock as unknown as typeof fetch,
     insertReview,
+    insertReply,
+    reactReview,
   });
-  return { handler, fetchMock, insertReview };
+  return { handler, fetchMock, insertReview, insertReply, reactReview };
 }
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>
@@ -192,5 +209,76 @@ describe("adminKey", () => {
   it("cai na chave legada se a nova faltar ou estiver quebrada", () => {
     expect(adminKey((k) => ({ SUPABASE_SECRET_KEYS: "{", SUPABASE_SERVICE_ROLE_KEY: "legada" })[k])).toBe("legada");
     expect(adminKey(() => undefined)).toBeUndefined();
+  });
+});
+
+describe("submit-review: respostas", () => {
+  const VALID_REPLY = { action: "reply", review_id: REVIEW_ID, comment: "  Concordo  ", token: "tok" };
+
+  it("grava a resposta sem espaços nas pontas", async () => {
+    const { handler, insertReply, insertReview } = setup();
+    const res = await handler(post(VALID_REPLY));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(REPLY);
+    expect(insertReply).toHaveBeenCalledWith("service", REVIEW_ID, "Concordo");
+    expect(insertReview).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["id inválido", { review_id: "abc" }, 400],
+    ["resposta curta", { comment: " oi " }, 400],
+    ["resposta longa", { comment: "a".repeat(281) }, 400],
+    ["sem token", { token: "" }, 403],
+  ])("recusa: %s", async (_, patch, status) => {
+    const { handler, insertReply } = setup();
+    expect((await handler(post({ ...VALID_REPLY, ...patch }))).status).toBe(status);
+    expect(insertReply).not.toHaveBeenCalled();
+  });
+
+  it("exige o não sou um robô", async () => {
+    const { handler, insertReply } = setup({ turnstile: { success: false } });
+    expect((await handler(post(VALID_REPLY))).status).toBe(403);
+    expect(insertReply).not.toHaveBeenCalled();
+  });
+
+  it("avisa quando a avaliação não existe", async () => {
+    const { handler } = setup({ reply: async () => ({ data: null, error: { code: "23503" } }) });
+    expect((await handler(post(VALID_REPLY))).status).toBe(404);
+  });
+});
+
+describe("submit-review: reações", () => {
+  const VALID_REACT = { action: "react", review_id: REVIEW_ID, value: 1, device: DEVICE };
+
+  it("grava com o hash do aparelho e devolve as contagens", async () => {
+    const { handler, reactReview, fetchMock } = setup();
+    const res = await handler(post(VALID_REACT));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ up_count: 1, down_count: 0 });
+    const voter = await voterHash(DEVICE, "service");
+    expect(reactReview).toHaveBeenCalledWith("service", voter, REVIEW_ID, 1);
+    expect(fetchMock).not.toHaveBeenCalled(); // reação não pede o Turnstile
+  });
+
+  it.each([-1, 0])("aceita o valor %s", async (value) => {
+    const { handler, reactReview } = setup();
+    expect((await handler(post({ ...VALID_REACT, value }))).status).toBe(200);
+    expect(reactReview.mock.calls[0][3]).toBe(value);
+  });
+
+  it.each([
+    ["valor 2", { value: 2 }],
+    ["valor texto", { value: "1" }],
+    ["sem aparelho", { device: undefined }],
+    ["id inválido", { review_id: "1" }],
+  ])("recusa: %s", async (_, patch) => {
+    const { handler, reactReview } = setup();
+    expect((await handler(post({ ...VALID_REACT, ...patch }))).status).toBe(400);
+    expect(reactReview).not.toHaveBeenCalled();
+  });
+
+  it("avisa quando a avaliação não existe", async () => {
+    const { handler } = setup({ react: async () => ({ data: null, error: null }) });
+    expect((await handler(post(VALID_REACT))).status).toBe(404);
   });
 });

@@ -14,7 +14,8 @@ import { UFS, isUF, type UF } from "@/lib/states";
 import { supabase } from "@/lib/supabase";
 import { AlreadyReviewedError, deviceId, markReviewed } from "@/lib/daily-limit";
 
-const COLUMNS = "id, target_state, origin_state, rating, comment, created_at";
+const COLUMNS =
+  "id, target_state, origin_state, rating, comment, created_at, up_count, down_count, reply_count";
 /** Resenhas por página no feed e no painel do estado. */
 export const FEED_PAGE = 30;
 
@@ -28,6 +29,9 @@ function toReview(row: Record<string, unknown>): Review | null {
     rating: row.rating,
     comment: row.comment,
     created_at: String(row.created_at),
+    up_count: Number(row.up_count) || 0,
+    down_count: Number(row.down_count) || 0,
+    reply_count: Number(row.reply_count) || 0,
   };
 }
 

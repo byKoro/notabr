@@ -1,5 +1,5 @@
 // Recebe uma avaliação do site, confere o "não sou um robô" (Cloudflare Turnstile)
-// e só então grava no banco. O navegador não consegue gravar direto na tabela.
+// e só então grava no banco. Também recebe respostas e reações 👍/👎 às avaliações. O navegador não consegue gravar direto na tabela.
 // A lógica fica em handler.ts (testada em handler.test.ts); aqui só ligamos
 // os segredos, o fetch e o banco de verdade.
 //
@@ -11,6 +11,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createHandler } from "./handler.ts";
 
+const db = (key: string) =>
+  createClient(Deno.env.get("SUPABASE_URL")!, key, { auth: { persistSession: false } });
+
 Deno.serve(
   createHandler({
     env: (name) => Deno.env.get(name),
@@ -18,7 +21,7 @@ Deno.serve(
     // submit_review (supabase/schema.sql) marca o voto do dia e grava a
     // avaliação na mesma transação.
     insertReview: (key, review, voter) =>
-      createClient(Deno.env.get("SUPABASE_URL")!, key, { auth: { persistSession: false } })
+      db(key)
         .rpc("submit_review", {
           p_voter: voter,
           p_target: review.target_state,
@@ -28,5 +31,16 @@ Deno.serve(
         })
         .select("id, target_state, origin_state, rating, comment, created_at")
         .single(),
+    insertReply: (key, reviewId, comment) =>
+      db(key)
+        .from("review_replies")
+        .insert({ review_id: reviewId, comment })
+        .select("id, review_id, comment, created_at")
+        .single(),
+    // react_review devolve as contagens novas, ou nenhuma linha se a avaliação não existe
+    reactReview: (key, voter, reviewId, value) =>
+      db(key)
+        .rpc("react_review", { p_voter: voter, p_review: reviewId, p_value: value })
+        .maybeSingle(),
   }),
 );

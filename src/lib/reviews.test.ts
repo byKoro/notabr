@@ -23,6 +23,9 @@ const review = (target: Review["target_state"], origin: Review["origin_state"], 
   rating,
   comment: "ok ok",
   created_at: "2026-01-01T00:00:00Z",
+  up_count: 0,
+  down_count: 0,
+  reply_count: 0,
 });
 
 describe("reviewSchema", () => {

@@ -16,6 +16,7 @@ import {
   type StateStats,
 } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
+import { ReviewActions } from "@/components/review-actions";
 
 type Filter = "todas" | "moradores" | "visitantes" | "recentes";
 
@@ -156,6 +157,7 @@ export function ReviewItem({
           </time>
         </div>
         <p className="mt-1 text-sm leading-snug break-words text-foreground/90">{review.comment}</p>
+        <ReviewActions review={review} />
       </div>
     </li>
   );
