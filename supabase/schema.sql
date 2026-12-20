@@ -141,3 +141,119 @@ revoke all on function public.submit_review(text, text, text, smallint, text)
   from public, anon, authenticated;
 grant execute on function public.submit_review(text, text, text, smallint, text)
   to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Respostas e reações (👍/👎) nas avaliações
+-- Qualquer visitante responde a uma avaliação (com o "não sou um robô") e dá
+-- joinha para cima ou para baixo (um por aparelho, pode trocar ou tirar).
+-- Tudo entra pela Edge Function submit-review com a chave de servidor.
+-- As contagens ficam prontas em colunas de reviews, mantidas por gatilhos, para
+-- o feed não precisar de outra consulta.
+
+alter table public.reviews add column if not exists up_count    int not null default 0;
+alter table public.reviews add column if not exists down_count  int not null default 0;
+alter table public.reviews add column if not exists reply_count int not null default 0;
+
+create table if not exists public.review_replies (
+  id          uuid primary key default gen_random_uuid(),
+  review_id   uuid not null references public.reviews (id) on delete cascade,
+  comment     text not null,
+  created_at  timestamptz not null default now(),
+  constraint review_replies_comment_len check (char_length(btrim(comment)) between 3 and 280)
+);
+
+create index if not exists review_replies_review_idx
+  on public.review_replies (review_id, created_at);
+
+alter table public.review_replies enable row level security;
+
+drop policy if exists "Leitura pública" on public.review_replies;
+create policy "Leitura pública" on public.review_replies
+  for select to anon, authenticated using (true);
+
+revoke all on public.review_replies from anon, authenticated;
+grant select on public.review_replies to anon, authenticated;
+
+-- Um voto por aparelho por avaliação. voter = mesmo hash do limite diário;
+-- a tabela não é lida pelo site.
+create table if not exists public.review_votes (
+  review_id   uuid not null references public.reviews (id) on delete cascade,
+  voter       text not null,
+  value       smallint not null,
+  created_at  timestamptz not null default now(),
+  primary key (review_id, voter),
+  constraint review_votes_value check (value in (-1, 1))
+);
+
+alter table public.review_votes enable row level security;
+revoke all on public.review_votes from anon, authenticated;
+
+-- Recontam a avaliação afetada a cada mudança (inclusive apagar pelo painel).
+create or replace function public.recount_review_votes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  rid uuid := coalesce(new.review_id, old.review_id);
+begin
+  update public.reviews r set
+    up_count   = (select count(*) from public.review_votes v where v.review_id = rid and v.value = 1),
+    down_count = (select count(*) from public.review_votes v where v.review_id = rid and v.value = -1)
+  where r.id = rid;
+  return null;
+end $$;
+
+drop trigger if exists review_votes_recount on public.review_votes;
+create trigger review_votes_recount
+  after insert or update or delete on public.review_votes
+  for each row execute function public.recount_review_votes();
+
+create or replace function public.recount_review_replies()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  rid uuid := coalesce(new.review_id, old.review_id);
+begin
+  update public.reviews r set
+    reply_count = (select count(*) from public.review_replies x where x.review_id = rid)
+  where r.id = rid;
+  return null;
+end $$;
+
+drop trigger if exists review_replies_recount on public.review_replies;
+create trigger review_replies_recount
+  after insert or delete on public.review_replies
+  for each row execute function public.recount_review_replies();
+
+revoke all on function public.recount_review_votes() from public, anon, authenticated;
+revoke all on function public.recount_review_replies() from public, anon, authenticated;
+
+-- Chamada só pela Edge Function: p_value 1 (👍), -1 (👎) ou 0 (tira o voto).
+-- Devolve as contagens novas; nenhuma linha se a avaliação não existe.
+create or replace function public.react_review(p_voter text, p_review uuid, p_value smallint)
+returns table (up_count int, down_count int)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not exists (select 1 from public.reviews where id = p_review) then
+    return;
+  end if;
+  if p_value = 0 then
+    delete from public.review_votes where review_id = p_review and voter = p_voter;
+  else
+    insert into public.review_votes (review_id, voter, value)
+      values (p_review, p_voter, p_value)
+      on conflict (review_id, voter) do update set value = excluded.value;
+  end if;
+  return query select r.up_count, r.down_count from public.reviews r where r.id = p_review;
+end $$;
+
+revoke all on function public.react_review(text, uuid, smallint) from public, anon, authenticated;
+grant execute on function public.react_review(text, uuid, smallint) to service_role;

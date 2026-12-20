@@ -8,7 +8,25 @@ export type Review = {
   rating: number;
   comment: string;
   created_at: string; // ISO
+  /** Reações 👍 e 👎 e quantas respostas a avaliação tem. */
+  up_count: number;
+  down_count: number;
+  reply_count: number;
 };
+
+/** Resposta de alguém a uma avaliação. */
+export type Reply = {
+  id: string;
+  review_id: string;
+  comment: string;
+  created_at: string; // ISO
+};
+
+export const replySchema = z
+  .string()
+  .trim()
+  .min(3, "Escreva pelo menos 3 caracteres")
+  .max(280, "Máximo de 280 caracteres");
 
 export type MapMode = "geral" | "moradores" | "visitantes";
 
