@@ -37,7 +37,7 @@ export type Deps = {
    */
   insertReview: (key: string, review: NewReview, voter: string | null) => Promise<InsertResult>;
   /** Grava uma resposta a uma avaliação e devolve a linha criada. */
-  insertReply: (key: string, reviewId: string, comment: string) => Promise<InsertResult>;
+  insertReply: (key: string, reviewId: string, comment: string, origin: string) => Promise<InsertResult>;
   /**
    * Marca o voto do aparelho (1, -1 ou 0 para tirar) e devolve as contagens
    * novas, ou data nulo se a avaliação não existe.
@@ -170,13 +170,15 @@ function clientIp(req: Request) {
   );
 }
 
-/** Resposta a uma avaliação: texto de 3 a 280 caracteres e "não sou um robô". */
+/** Resposta a uma avaliação: estado de quem responde, texto de 3 a 280 caracteres e "não sou um robô". */
 async function reply(deps: Deps, req: Request, body: Record<string, unknown>) {
   const reviewId = String(body.review_id ?? "");
+  const origin = String(body.origin_state ?? "");
   const comment = String(body.comment ?? "").trim();
   const token = String(body.token ?? "");
 
   if (!UUID_RE.test(reviewId)) return json(400, { error: "Avaliação inválida" });
+  if (!UFS.has(origin)) return json(400, { error: "Diga de qual estado você é" });
   if (comment.length < 3 || comment.length > 280) {
     return json(400, { error: "Resposta deve ter de 3 a 280 caracteres" });
   }
@@ -190,7 +192,7 @@ async function reply(deps: Deps, req: Request, body: Record<string, unknown>) {
   const key = adminKey(deps.env);
   if (!key) return json(500, { error: "Servidor sem chave configurada" });
 
-  const { data, error } = await deps.insertReply(key, reviewId.toLowerCase(), comment);
+  const { data, error } = await deps.insertReply(key, reviewId.toLowerCase(), comment, origin);
   if (error?.code === FOREIGN_KEY_VIOLATION) return json(404, { error: "Avaliação não encontrada" });
   if (error) return json(500, { error: "Não foi possível salvar" });
   return json(200, data);

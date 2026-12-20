@@ -5,11 +5,20 @@ import { MessageCircle, ThumbsDown, ThumbsUp } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { HumanCheck, TURNSTILE_SITE_KEY, type HumanCheckHandle } from "@/components/human-check";
 import {
   applyVote,
   fetchReplies,
   rememberVote,
+  saveOrigin,
+  savedOrigin,
   sendReply,
   sendVote,
   toggleVote,
@@ -17,7 +26,11 @@ import {
   type Counts,
 } from "@/lib/interactions";
 import { relativeTime, replySchema, type Reply, type Review } from "@/lib/reviews";
+import { STATES, UFS, type UF } from "@/lib/states";
 import { cn } from "@/lib/utils";
+
+// a caixa fechada mostra só a sigla; a lista aberta mostra o nome também
+const ufItems = UFS.map((uf) => ({ value: uf, label: uf }));
 
 /** 👍, 👎 e "Responder" embaixo de cada avaliação, com as respostas abrindo ali mesmo. */
 export function ReviewActions({ review }: { review: Review }) {
@@ -47,6 +60,7 @@ export function ReviewActions({ review }: { review: Review }) {
       {open ? (
         <Replies
           reviewId={review.id}
+          target={review.target_state}
           count={replyCount}
           onSent={() => setReplyCount((n) => n + 1)}
         />
@@ -147,10 +161,13 @@ function ReactionButton({
 
 function Replies({
   reviewId,
+  target,
   count,
   onSent,
 }: {
   reviewId: string;
+  /** Estado da avaliação: quem é de lá aparece como "Morador". */
+  target: UF;
   count: number;
   onSent: () => void;
 }) {
@@ -184,9 +201,23 @@ function Replies({
         <ul aria-label="Respostas">
           {replies.map((r) => (
             <li key={r.id} className="py-1.5">
-              <time dateTime={r.created_at} className="text-xs text-muted-foreground tabular-nums">
-                {relativeTime(r.created_at)}
-              </time>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {r.origin_state ? (
+                  <span
+                    className={cn(
+                      "rounded px-1.5 py-0.5 font-medium",
+                      r.origin_state === target
+                        ? "bg-secondary text-foreground"
+                        : "border border-border",
+                    )}
+                  >
+                    {r.origin_state === target ? "Morador" : `De ${r.origin_state}`}
+                  </span>
+                ) : null}
+                <time dateTime={r.created_at} className="tabular-nums">
+                  {relativeTime(r.created_at)}
+                </time>
+              </div>
               <p className="text-sm leading-snug break-words text-foreground/90">{r.comment}</p>
             </li>
           ))}
@@ -205,6 +236,8 @@ function Replies({
 
 function ReplyForm({ reviewId, onSent }: { reviewId: string; onSent: (r: Reply) => void }) {
   const [text, setText] = useState("");
+  const [origin, setOrigin] = useState<UF | "">("");
+  useEffect(() => setOrigin(savedOrigin()), []);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const needsCheck = TURNSTILE_SITE_KEY !== "";
@@ -218,13 +251,18 @@ function ReplyForm({ reviewId, onSent }: { reviewId: string; onSent: (r: Reply) 
       setError(parsed.error.issues[0]?.message ?? "Resposta inválida");
       return;
     }
+    if (!origin) {
+      setError("Diga de qual estado você é");
+      return;
+    }
     if (needsCheck && !token) {
       setError("Confirme que você não é um robô");
       return;
     }
     setSending(true);
     try {
-      const r = await sendReply(reviewId, parsed.data, token);
+      const r = await sendReply(reviewId, origin, parsed.data, token);
+      saveOrigin(origin);
       setText("");
       setToken(null);
       setError(null);
@@ -267,9 +305,35 @@ function ReplyForm({ reviewId, onSent }: { reviewId: string; onSent: (r: Reply) 
         <p className={cn("text-xs", error ? "text-[#ef4444]" : "text-muted-foreground")}>
           {error ?? (text.length > 0 ? `${text.trim().length}/280` : "")}
         </p>
-        <Button type="submit" size="sm" disabled={sending || text.trim().length === 0}>
-          {sending ? "Enviando…" : "Responder"}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Select
+            items={ufItems}
+            value={origin || null}
+            onValueChange={(v) => {
+              setOrigin((v as UF | null) ?? "");
+              if (error === "Diga de qual estado você é") setError(null);
+            }}
+          >
+            <SelectTrigger
+              aria-label="Você é de qual estado?"
+              aria-invalid={error === "Diga de qual estado você é"}
+              size="sm"
+              className="w-28"
+            >
+              <SelectValue placeholder="Você é de" />
+            </SelectTrigger>
+            <SelectContent>
+              {ufItems.map((i) => (
+                <SelectItem key={i.value} value={i.value}>
+                  {i.value} · {STATES[i.value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button type="submit" size="sm" disabled={sending || text.trim().length === 0}>
+            {sending ? "Enviando…" : "Responder"}
+          </Button>
+        </div>
       </div>
     </form>
   );

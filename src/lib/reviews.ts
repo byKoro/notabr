@@ -18,6 +18,8 @@ export type Review = {
 export type Reply = {
   id: string;
   review_id: string;
+  /** Estado de quem respondeu; nulo nas respostas antigas. */
+  origin_state: UF | null;
   comment: string;
   created_at: string; // ISO
 };

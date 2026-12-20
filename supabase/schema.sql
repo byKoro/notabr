@@ -162,6 +162,17 @@ create table if not exists public.review_replies (
   constraint review_replies_comment_len check (char_length(btrim(comment)) between 3 and 280)
 );
 
+-- Estado de quem respondeu (aparece como o selo "De SP" / "Morador").
+-- Nulo só nas respostas gravadas antes de o campo existir.
+alter table public.review_replies add column if not exists origin_state text;
+do $$
+begin
+  alter table public.review_replies add constraint review_replies_origin_uf check (origin_state in (
+    'AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA',
+    'PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'));
+exception when duplicate_object then null;
+end $$;
+
 create index if not exists review_replies_review_idx
   on public.review_replies (review_id, created_at);
 
