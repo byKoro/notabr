@@ -53,6 +53,14 @@ function toStatsMap(rows: Record<string, unknown>[]): StatsMap {
   return map;
 }
 
+/** Uma avaliação pelo id (para abrir a conversa a partir de um aviso). */
+export async function fetchReview(id: string): Promise<Review | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from("reviews").select(COLUMNS).eq("id", id).maybeSingle();
+  if (error) throw new Error("Não foi possível carregar a avaliação");
+  return data ? toReview(data) : null;
+}
+
 /** Mais recentes primeiro; id desempata avaliações do mesmo instante. */
 function newestFirst(a: Review, b: Review) {
   const d = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();

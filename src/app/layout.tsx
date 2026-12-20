@@ -18,11 +18,18 @@ const image = {
   alt: "Mapa do Brasil colorido pela nota de cada estado",
 };
 
+// arquivos de public/ ficam embaixo do basePath (/notabr no GitHub Pages)
+const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 export const metadata: Metadata = {
   metadataBase: new URL(`${siteUrl}/`),
   title,
   description,
   alternates: { canonical: `${siteUrl}/` },
+  // instalar na Tela de Início (no iPhone, a notificação de resposta só funciona assim)
+  manifest: `${base}/manifest.webmanifest`,
+  icons: { apple: `${base}/apple-touch-icon.png` },
+  appleWebApp: { capable: true, title: "NotaBR", statusBarStyle: "black-translucent" },
   openGraph: {
     type: "website",
     locale: "pt_BR",

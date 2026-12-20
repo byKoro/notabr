@@ -1,4 +1,6 @@
+import { createECDH, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { b64urlEncode } from "./webpush.ts";
 import { adminKey, createHandler, TURNSTILE_URL, voterHash, type Deps } from "./handler.ts";
 
 const ROW = {
@@ -28,17 +30,25 @@ function setup(
     turnstile?: unknown;
     fetchThrows?: boolean;
     insert?: Deps["insertReview"];
-    reply?: Deps["insertReply"];
+    reply?: Deps["replyReview"];
+    list?: Deps["listNotifications"];
+    pushFetch?: (url: string) => Response;
     react?: Deps["reactReview"];
   } = {},
 ) {
   const env = { TURNSTILE_SECRET_KEY: "segredo", SUPABASE_SERVICE_ROLE_KEY: "service", ...over.env };
-  const fetchMock = vi.fn(async () => {
+  const fetchMock = vi.fn(async (url: string | URL | Request) => {
     if (over.fetchThrows) throw new Error("rede");
+    if (String(url) !== TURNSTILE_URL) return over.pushFetch?.(String(url)) ?? new Response(null, { status: 201 });
     return new Response(JSON.stringify(over.turnstile ?? { success: true }));
   });
   const insertReview = vi.fn(over.insert ?? (async () => ({ data: ROW, error: null })));
-  const insertReply = vi.fn(over.reply ?? (async () => ({ data: REPLY, error: null })));
+  const replyReview = vi.fn(
+    over.reply ?? (async () => ({ data: { reply: REPLY, target_state: "BA", pushes: [] }, error: null })),
+  );
+  const listNotifications = vi.fn(over.list ?? (async () => ({ data: [], error: null })));
+  const savePush = vi.fn(async () => ({ data: null, error: null }));
+  const deletePush = vi.fn(async () => ({ data: null, error: null }));
   const reactReview = vi.fn(
     over.react ?? (async () => ({ data: { up_count: 1, down_count: 0 }, error: null })),
   );
@@ -46,10 +56,13 @@ function setup(
     env: (k) => env[k as keyof typeof env],
     fetch: fetchMock as unknown as typeof fetch,
     insertReview,
-    insertReply,
+    replyReview,
     reactReview,
+    listNotifications,
+    savePush,
+    deletePush,
   });
-  return { handler, fetchMock, insertReview, insertReply, reactReview };
+  return { handler, fetchMock, insertReview, replyReview, reactReview, listNotifications, savePush, deletePush };
 }
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>
@@ -222,12 +235,19 @@ describe("submit-review: respostas", () => {
   };
 
   it("grava a resposta sem espaços nas pontas", async () => {
-    const { handler, insertReply, insertReview } = setup();
+    const { handler, replyReview, insertReview } = setup();
     const res = await handler(post(VALID_REPLY));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(REPLY);
-    expect(insertReply).toHaveBeenCalledWith("service", REVIEW_ID, "Concordo", "SP");
+    // sem aparelho (site antigo): grava sem autor
+    expect(replyReview).toHaveBeenCalledWith("service", null, REVIEW_ID, "Concordo", "SP");
     expect(insertReview).not.toHaveBeenCalled();
+  });
+
+  it("guarda o hash do aparelho de quem respondeu", async () => {
+    const { handler, replyReview } = setup();
+    await handler(post({ ...VALID_REPLY, device: DEVICE }));
+    expect(replyReview.mock.calls[0][1]).toBe(await voterHash(DEVICE, "service"));
   });
 
   it.each([
@@ -238,15 +258,15 @@ describe("submit-review: respostas", () => {
     ["resposta longa", { comment: "a".repeat(281) }, 400],
     ["sem token", { token: "" }, 403],
   ])("recusa: %s", async (_, patch, status) => {
-    const { handler, insertReply } = setup();
+    const { handler, replyReview } = setup();
     expect((await handler(post({ ...VALID_REPLY, ...patch }))).status).toBe(status);
-    expect(insertReply).not.toHaveBeenCalled();
+    expect(replyReview).not.toHaveBeenCalled();
   });
 
   it("exige o não sou um robô", async () => {
-    const { handler, insertReply } = setup({ turnstile: { success: false } });
+    const { handler, replyReview } = setup({ turnstile: { success: false } });
     expect((await handler(post(VALID_REPLY))).status).toBe(403);
-    expect(insertReply).not.toHaveBeenCalled();
+    expect(replyReview).not.toHaveBeenCalled();
   });
 
   it("avisa quando a avaliação não existe", async () => {
@@ -288,5 +308,124 @@ describe("submit-review: reações", () => {
   it("avisa quando a avaliação não existe", async () => {
     const { handler } = setup({ react: async () => ({ data: null, error: null }) });
     expect((await handler(post(VALID_REACT))).status).toBe(404);
+  });
+});
+
+describe("submit-review: avisos de resposta", () => {
+  const SUB = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+    p256dh: "B" + "A".repeat(86),
+    auth: "A".repeat(22),
+  };
+
+  it("lista os avisos do aparelho pelo hash", async () => {
+    const items = [{ id: "n1", comment: "Concordo" }];
+    const { handler, listNotifications } = setup({ list: async () => ({ data: items, error: null }) });
+    const res = await handler(post({ action: "notifications", device: DEVICE, mark_read: true }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ items });
+    expect(listNotifications).toHaveBeenCalledWith("service", await voterHash(DEVICE, "service"), true);
+  });
+
+  it("exige o aparelho para listar", async () => {
+    const { handler, listNotifications } = setup();
+    expect((await handler(post({ action: "notifications" }))).status).toBe(400);
+    expect(listNotifications).not.toHaveBeenCalled();
+  });
+
+  it("guarda a assinatura do navegador", async () => {
+    const { handler, savePush } = setup();
+    const res = await handler(
+      post({
+        action: "push_subscribe",
+        device: DEVICE,
+        subscription: { endpoint: SUB.endpoint, keys: { p256dh: SUB.p256dh, auth: SUB.auth } },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(savePush).toHaveBeenCalledWith("service", await voterHash(DEVICE, "service"), SUB);
+  });
+
+  it.each([
+    ["endpoint desconhecido", { endpoint: "https://evil.example.com/x" }],
+    ["chave curta", { p256dh: "abc" }],
+    ["auth inválido", { auth: "!".repeat(22) }],
+  ])("recusa assinatura: %s", async (_, patch) => {
+    const { handler, savePush } = setup();
+    const s = { ...SUB, ...patch };
+    const res = await handler(
+      post({
+        action: "push_subscribe",
+        device: DEVICE,
+        subscription: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(savePush).not.toHaveBeenCalled();
+  });
+
+  it("desliga só a assinatura deste aparelho", async () => {
+    const { handler, deletePush } = setup();
+    const res = await handler(post({ action: "push_unsubscribe", device: DEVICE, endpoint: SUB.endpoint }));
+    expect(res.status).toBe(200);
+    expect(deletePush).toHaveBeenCalledWith("service", SUB.endpoint, await voterHash(DEVICE, "service"));
+  });
+});
+
+describe("submit-review: notificação do navegador ao responder", () => {
+  async function vapidEnv() {
+    const k = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+    ])) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", k.privateKey);
+    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", k.publicKey));
+    return { VAPID_PUBLIC_KEY: b64urlEncode(raw), VAPID_PRIVATE_KEY: jwk.d! };
+  }
+  function browserSub(endpoint: string) {
+    const ecdh = createECDH("prime256v1");
+    ecdh.generateKeys();
+    return { endpoint, p256dh: b64urlEncode(ecdh.getPublicKey()), auth: b64urlEncode(randomBytes(16)) };
+  }
+  const reply = {
+    action: "reply",
+    review_id: REVIEW_ID,
+    origin_state: "RJ",
+    comment: "Discordo totalmente",
+    token: "tok",
+    device: DEVICE,
+  };
+
+  it("avisa as assinaturas devolvidas e apaga as mortas", async () => {
+    const ok = browserSub("https://fcm.googleapis.com/fcm/send/vivo");
+    const dead = browserSub("https://updates.push.services.mozilla.com/wpush/v2/morto");
+    const evil = browserSub("https://evil.example.com/x");
+    const { handler, fetchMock, deletePush } = setup({
+      env: await vapidEnv(),
+      reply: async () => ({
+        data: { reply: REPLY, target_state: "BA", pushes: [ok, dead, evil] },
+        error: null,
+      }),
+      pushFetch: (url) => new Response(null, { status: url.includes("morto") ? 410 : 201 }),
+    });
+    const res = await handler(post(reply));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(REPLY);
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain(ok.endpoint);
+    expect(urls).toContain(dead.endpoint);
+    expect(urls).not.toContain(evil.endpoint);
+    expect(deletePush).toHaveBeenCalledTimes(1);
+    expect(deletePush).toHaveBeenCalledWith("service", dead.endpoint, null);
+  });
+
+  it("sem chaves VAPID, só grava (aviso fica no sininho)", async () => {
+    const { handler, fetchMock } = setup({
+      reply: async () => ({
+        data: { reply: REPLY, target_state: "BA", pushes: [browserSub("https://fcm.googleapis.com/x")] },
+        error: null,
+      }),
+    });
+    expect((await handler(post(reply))).status).toBe(200);
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([TURNSTILE_URL]);
   });
 });

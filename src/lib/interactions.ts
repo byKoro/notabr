@@ -71,7 +71,7 @@ export function useMyVote(reviewId: string): Vote {
   );
 }
 
-async function callFunction(body: Record<string, unknown>) {
+export async function callFunction(body: Record<string, unknown>) {
   if (!supabase) throw new Error("Banco não configurado");
   const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-review`, {
     method: "POST",
@@ -117,6 +117,8 @@ export async function sendReply(
     origin_state: origin,
     comment: comment.trim(),
     token: token ?? "",
+    // para avisar quem respondeu quando a conversa continuar
+    device: deviceId(),
   });
   const r = toReply(row);
   if (!r) throw new Error("Falha ao enviar");

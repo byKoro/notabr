@@ -14,6 +14,8 @@ import { AlreadyReviewedError, reviewedToday } from "@/lib/daily-limit";
 import { statePath } from "@/lib/site";
 import { STATES, UFS, type UF } from "@/lib/states";
 import { cn } from "@/lib/utils";
+import { NotificationBell } from "@/components/notification-bell";
+import { offerPush } from "@/components/push-offer";
 
 export function StatePage({ uf }: { uf: UF }) {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
@@ -47,6 +49,7 @@ export function StatePage({ uf }: { uf: UF }) {
           ? `Nota ${data.rating} para ${uf} registrada`
           : `Nota ${data.rating} para ${data.target_state} registrada. Veja no mapa.`,
       );
+      offerPush();
     },
     [addReview, uf],
   );
@@ -62,6 +65,7 @@ export function StatePage({ uf }: { uf: UF }) {
             <ArrowLeft />
             <span className="text-base font-semibold tracking-tight">NotaBR</span>
           </Link>
+          <NotificationBell className="ml-auto" />
         </div>
       </header>
 

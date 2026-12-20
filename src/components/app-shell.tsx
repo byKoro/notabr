@@ -34,6 +34,8 @@ import {
 import { AlreadyReviewedError, reviewedToday } from "@/lib/daily-limit";
 import { statePath } from "@/lib/site";
 import { cn } from "@/lib/utils";
+import { NotificationBell } from "@/components/notification-bell";
+import { offerPush } from "@/components/push-offer";
 import { STATES, UFS, type UF } from "@/lib/states";
 
 const MODES: { id: MapMode; label: string }[] = [
@@ -93,6 +95,7 @@ export function AppShell() {
       setSelected(data.target_state);
       setView("mapa");
       toast.success(`Nota ${data.rating} para ${data.target_state} registrada`);
+      offerPush();
     },
     [addReview],
   );
@@ -105,7 +108,7 @@ export function AppShell() {
       <header className="shrink-0 border-b border-border">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
           <h1 className="text-base font-semibold tracking-tight">
-            NotaBR<span className="text-muted-foreground"> · 27 UFs</span>
+            NotaBR<span className="hidden text-muted-foreground min-[400px]:inline"> · 27 UFs</span>
           </h1>
 
           <Tabs
@@ -123,6 +126,7 @@ export function AppShell() {
           </Tabs>
 
           <div className="order-2 ml-auto flex items-center gap-2 lg:order-3 lg:ml-0">
+            <NotificationBell />
             {isDesktop ? (
               <Tooltip>
                 <TooltipTrigger

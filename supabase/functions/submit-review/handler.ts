@@ -1,6 +1,8 @@
 // Lógica da função submit-review, separada de index.ts para poder ser testada
 // sem Deno e sem rede: tudo que vem de fora (segredos, fetch, banco) entra por `deps`.
 
+import { isPushEndpoint, sendPush, type PushSubscription, type VapidKeys } from "./webpush.ts";
+
 export const UFS = new Set([
   "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA",
   "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
@@ -36,8 +38,26 @@ export type Deps = {
    * hash do código do aparelho: o banco recusa (23505) um segundo voto no mesmo estado no mesmo dia.
    */
   insertReview: (key: string, review: NewReview, voter: string | null) => Promise<InsertResult>;
-  /** Grava uma resposta a uma avaliação e devolve a linha criada. */
-  insertReply: (key: string, reviewId: string, comment: string, origin: string) => Promise<InsertResult>;
+  /**
+   * Grava uma resposta, guarda o autor (`voter`) e avisa a conversa. data =
+   * { reply, target_state, pushes }: a linha criada, o estado da avaliação e as
+   * assinaturas de navegador de quem foi avisado.
+   */
+  replyReview: (
+    key: string,
+    voter: string | null,
+    reviewId: string,
+    comment: string,
+    origin: string,
+  ) => Promise<InsertResult>;
+  /** Avisos do aparelho (mais novos primeiro); markRead marca todos como lidos. */
+  listNotifications: (key: string, voter: string, markRead: boolean) => Promise<InsertResult>;
+  /** Guarda (ou troca o dono de) uma assinatura de notificação do navegador. */
+  savePush: (key: string, voter: string, sub: PushSubscription) => Promise<InsertResult>;
+  /** Apaga uma assinatura; com voter, só se for desse aparelho. */
+  deletePush: (key: string, endpoint: string, voter: string | null) => Promise<InsertResult>;
+  /** Deixa um trabalho terminar depois da resposta (EdgeRuntime.waitUntil). */
+  waitUntil?: (p: Promise<unknown>) => void;
   /**
    * Marca o voto do aparelho (1, -1 ou 0 para tirar) e devolve as contagens
    * novas, ou data nulo se a avaliação não existe.
@@ -119,6 +139,9 @@ export function createHandler(deps: Deps) {
     // Sem action (ou "review"): avaliação nova, como sempre foi.
     if (body.action === "reply") return reply(deps, req, body);
     if (body.action === "react") return react(deps, body);
+    if (body.action === "notifications") return notifications(deps, body);
+    if (body.action === "push_subscribe") return pushSubscribe(deps, body);
+    if (body.action === "push_unsubscribe") return pushUnsubscribe(deps, body);
 
     const target = String(body.target_state ?? "");
     const origin = String(body.origin_state ?? "");
@@ -192,10 +215,104 @@ async function reply(deps: Deps, req: Request, body: Record<string, unknown>) {
   const key = adminKey(deps.env);
   if (!key) return json(500, { error: "Servidor sem chave configurada" });
 
-  const { data, error } = await deps.insertReply(key, reviewId.toLowerCase(), comment, origin);
+  // Versões antigas do site não mandam o aparelho: a resposta entra sem autor
+  // (quem escreveu não é avisado das próximas respostas).
+  const device = typeof body.device === "string" && DEVICE_RE.test(body.device) ? body.device : null;
+  const voter = await voterHash(device, deps.env("VOTER_HASH_SECRET") || key);
+
+  const { data, error } = await deps.replyReview(key, voter, reviewId.toLowerCase(), comment, origin);
   if (error?.code === FOREIGN_KEY_VIOLATION) return json(404, { error: "Avaliação não encontrada" });
+  if (error || !data) return json(500, { error: "Não foi possível salvar" });
+
+  const out = data as { reply: Record<string, unknown>; target_state?: string; pushes?: PushSubscription[] };
+  const pushes = (out.pushes ?? []).filter((p) => isPushEndpoint(p.endpoint));
+  if (pushes.length > 0) {
+    const job = notifyPushes(deps, key, pushes, {
+      title: `Nova resposta · ${out.target_state ?? "NotaBR"}`,
+      body: `De ${origin}: ${comment.length > 120 ? `${comment.slice(0, 119)}…` : comment}`,
+      review_id: reviewId.toLowerCase(),
+    });
+    if (deps.waitUntil) deps.waitUntil(job);
+    else await job;
+  }
+  return json(200, out.reply);
+}
+
+export function vapidKeys(env: Deps["env"]): VapidKeys | null {
+  const publicKey = env("VAPID_PUBLIC_KEY");
+  const privateKey = env("VAPID_PRIVATE_KEY");
+  if (!publicKey || !privateKey) return null;
+  return { publicKey, privateKey, subject: env("VAPID_SUBJECT") || "https://bykoro.github.io/notabr/" };
+}
+
+/** Manda as notificações do navegador; assinaturas mortas (404/410) são apagadas. */
+async function notifyPushes(deps: Deps, key: string, subs: PushSubscription[], data: unknown) {
+  const keys = vapidKeys(deps.env);
+  if (!keys) return;
+  await Promise.allSettled(
+    subs.map(async (s) => {
+      const status = await sendPush(deps.fetch, s, data, keys);
+      if (status === 404 || status === 410) await deps.deletePush(key, s.endpoint, null);
+    }),
+  );
+}
+
+function deviceOf(body: Record<string, unknown>) {
+  return typeof body.device === "string" && DEVICE_RE.test(body.device) ? body.device : null;
+}
+
+/** Avisos de resposta deste aparelho, para o sininho. mark_read: true marca todos como lidos. */
+async function notifications(deps: Deps, body: Record<string, unknown>) {
+  const device = deviceOf(body);
+  if (!device) return json(400, { error: "Aparelho inválido" });
+  const key = adminKey(deps.env);
+  if (!key) return json(500, { error: "Servidor sem chave configurada" });
+  const voter = (await voterHash(device, deps.env("VOTER_HASH_SECRET") || key))!;
+  const { data, error } = await deps.listNotifications(key, voter, body.mark_read === true);
+  if (error) return json(500, { error: "Não foi possível carregar os avisos" });
+  return json(200, { items: data ?? [] });
+}
+
+const B64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+/** Liga a notificação do navegador: guarda a assinatura ligada ao aparelho. */
+async function pushSubscribe(deps: Deps, body: Record<string, unknown>) {
+  const device = deviceOf(body);
+  if (!device) return json(400, { error: "Aparelho inválido" });
+  const sub = body.subscription as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  const endpoint = typeof sub?.endpoint === "string" ? sub.endpoint : "";
+  const p256dh = typeof sub?.keys?.p256dh === "string" ? sub.keys.p256dh : "";
+  const auth = typeof sub?.keys?.auth === "string" ? sub.keys.auth : "";
+  if (
+    endpoint.length > 1000 ||
+    !isPushEndpoint(endpoint) ||
+    !B64URL_RE.test(p256dh) ||
+    p256dh.length !== 87 ||
+    !B64URL_RE.test(auth) ||
+    auth.length !== 22
+  ) {
+    return json(400, { error: "Assinatura inválida" });
+  }
+  const key = adminKey(deps.env);
+  if (!key) return json(500, { error: "Servidor sem chave configurada" });
+  const voter = (await voterHash(device, deps.env("VOTER_HASH_SECRET") || key))!;
+  const { error } = await deps.savePush(key, voter, { endpoint, p256dh, auth });
   if (error) return json(500, { error: "Não foi possível salvar" });
-  return json(200, data);
+  return json(200, { ok: true });
+}
+
+/** Desliga a notificação do navegador deste aparelho. */
+async function pushUnsubscribe(deps: Deps, body: Record<string, unknown>) {
+  const device = deviceOf(body);
+  const endpoint = typeof body.endpoint === "string" ? body.endpoint : "";
+  if (!device) return json(400, { error: "Aparelho inválido" });
+  if (!endpoint) return json(400, { error: "Assinatura inválida" });
+  const key = adminKey(deps.env);
+  if (!key) return json(500, { error: "Servidor sem chave configurada" });
+  const voter = (await voterHash(device, deps.env("VOTER_HASH_SECRET") || key))!;
+  const { error } = await deps.deletePush(key, endpoint, voter);
+  if (error) return json(500, { error: "Não foi possível salvar" });
+  return json(200, { ok: true });
 }
 
 /**

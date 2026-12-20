@@ -9,6 +9,11 @@
 // Opcional:
 //   VOTER_HASH_SECRET = segredo do hash do código do aparelho (limite de uma avaliação por estado
 //   por dia). Sem ele, a função usa a chave de servidor no lugar.
+//   VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY = par de chaves da notificação do
+//   navegador (a pública é a mesma de NEXT_PUBLIC_VAPID_PUBLIC_KEY no site).
+//   Sem elas, os avisos aparecem só no sininho do site.
+//   VAPID_SUBJECT = contato para os serviços de push (padrão: endereço do site).
+// Arquivos da função: index.ts, handler.ts e webpush.ts.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createHandler } from "./handler.ts";
 
@@ -32,12 +37,32 @@ Deno.serve(
         })
         .select("id, target_state, origin_state, rating, comment, created_at")
         .single(),
-    insertReply: (key, reviewId, comment, origin) =>
+    // reply_review grava a resposta, o autor e os avisos da conversa
+    replyReview: (key, voter, reviewId, comment, origin) =>
+      db(key).rpc("reply_review", {
+        p_voter: voter,
+        p_review: reviewId,
+        p_origin: origin,
+        p_comment: comment,
+      }),
+    listNotifications: (key, voter, markRead) =>
+      db(key).rpc("list_notifications", { p_voter: voter, p_mark_read: markRead }),
+    savePush: (key, voter, sub) =>
       db(key)
-        .from("review_replies")
-        .insert({ review_id: reviewId, comment, origin_state: origin })
-        .select("id, review_id, origin_state, comment, created_at")
-        .single(),
+        .from("push_subscriptions")
+        .upsert({ endpoint: sub.endpoint, voter, p256dh: sub.p256dh, auth: sub.auth }),
+    deletePush: (key, endpoint, voter) => {
+      let q = db(key).from("push_subscriptions").delete().eq("endpoint", endpoint);
+      if (voter) q = q.eq("voter", voter);
+      return q;
+    },
+    // as notificações do navegador saem depois da resposta, sem atrasar quem respondeu
+    waitUntil: (p) => {
+      // deno-lint-ignore no-explicit-any
+      const rt = (globalThis as any).EdgeRuntime;
+      if (rt?.waitUntil) rt.waitUntil(p);
+      else p.catch(() => {});
+    },
     // react_review devolve as contagens novas, ou nenhuma linha se a avaliação não existe
     reactReview: (key, voter, reviewId, value) =>
       db(key)

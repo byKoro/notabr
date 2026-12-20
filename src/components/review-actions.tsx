@@ -28,13 +28,21 @@ import {
 import { relativeTime, replySchema, type Reply, type Review } from "@/lib/reviews";
 import { STATES, UFS, type UF } from "@/lib/states";
 import { cn } from "@/lib/utils";
+import { offerPush } from "@/components/push-offer";
 
 // a caixa fechada mostra só a sigla; a lista aberta mostra o nome também
 const ufItems = UFS.map((uf) => ({ value: uf, label: uf }));
 
 /** 👍, 👎 e "Responder" embaixo de cada avaliação, com as respostas abrindo ali mesmo. */
-export function ReviewActions({ review }: { review: Review }) {
-  const [open, setOpen] = useState(false);
+export function ReviewActions({
+  review,
+  defaultOpen = false,
+}: {
+  review: Review;
+  /** Já abre com as respostas à mostra (ao chegar por um aviso). */
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [replyCount, setReplyCount] = useState(review.reply_count);
   useEffect(() => setReplyCount(review.reply_count), [review.reply_count]);
 
@@ -267,6 +275,7 @@ function ReplyForm({ reviewId, onSent }: { reviewId: string; onSent: (r: Reply) 
       setToken(null);
       setError(null);
       onSent(r);
+      offerPush();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar");
     } finally {
