@@ -22,6 +22,16 @@ export function deviceId(): string | null {
     return null;
   }
 }
+
+/** Código do aparelho só se ele já existe (sem criar um novo). */
+export function existingDeviceId(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_KEY);
+  } catch {
+    return null;
+  }
+}
+
 const EVENT = "notabr:avaliados";
 
 /** Data de hoje em Brasília, no formato AAAA-MM-DD. */

@@ -268,3 +268,190 @@ end $$;
 
 revoke all on function public.react_review(text, uuid, smallint) from public, anon, authenticated;
 grant execute on function public.react_review(text, uuid, smallint) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Avisos de resposta (sininho no site e notificação do navegador)
+-- O site não tem login: quem escreveu é reconhecido pelo mesmo hash do código
+-- do aparelho usado no limite diário. Quando alguém responde a uma avaliação,
+-- o autor dela e quem já respondeu na conversa (menos quem acabou de
+-- responder) ganham um aviso. Nada disso é lido pelo site direto: os avisos
+-- passam pela Edge Function, que sabe o hash do aparelho.
+-- Avaliações e respostas gravadas antes disto não têm autor e não geram aviso.
+
+create table if not exists public.review_authors (
+  review_id  uuid primary key references public.reviews (id) on delete cascade,
+  voter      text not null
+);
+
+create table if not exists public.reply_authors (
+  reply_id   uuid primary key references public.review_replies (id) on delete cascade,
+  review_id  uuid not null references public.reviews (id) on delete cascade,
+  voter      text not null
+);
+
+create index if not exists reply_authors_review_idx on public.reply_authors (review_id);
+
+create table if not exists public.notifications (
+  id          uuid primary key default gen_random_uuid(),
+  voter       text not null,
+  review_id   uuid not null references public.reviews (id) on delete cascade,
+  reply_id    uuid not null references public.review_replies (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  read_at     timestamptz,
+  unique (voter, reply_id)
+);
+
+create index if not exists notifications_voter_idx
+  on public.notifications (voter, created_at desc);
+
+-- Assinaturas de notificação do navegador (Web Push), uma por navegador.
+create table if not exists public.push_subscriptions (
+  endpoint    text primary key,
+  voter       text not null,
+  p256dh      text not null,
+  auth        text not null,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists push_subscriptions_voter_idx on public.push_subscriptions (voter);
+
+alter table public.review_authors enable row level security;
+alter table public.reply_authors enable row level security;
+alter table public.notifications enable row level security;
+alter table public.push_subscriptions enable row level security;
+revoke all on public.review_authors from anon, authenticated;
+revoke all on public.reply_authors from anon, authenticated;
+revoke all on public.notifications from anon, authenticated;
+revoke all on public.push_subscriptions from anon, authenticated;
+
+-- submit_review agora também guarda quem escreveu a avaliação.
+create or replace function public.submit_review(
+  p_voter text,
+  p_target text,
+  p_origin text,
+  p_rating smallint,
+  p_comment text
+)
+returns setof public.reviews
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  today date := (now() at time zone 'America/Sao_Paulo')::date;
+  r public.reviews;
+begin
+  if p_voter is not null then
+    -- limpeza: hashes de dias passados não servem mais para nada
+    delete from public.review_limits where day < today - 1;
+    insert into public.review_limits (voter, target_state, day)
+      values (p_voter, p_target, today);
+  end if;
+
+  insert into public.reviews (target_state, origin_state, rating, comment)
+    values (p_target, p_origin, p_rating, p_comment)
+    returning * into r;
+
+  if p_voter is not null then
+    insert into public.review_authors (review_id, voter) values (r.id, p_voter);
+  end if;
+
+  return next r;
+end $$;
+
+-- Grava a resposta, guarda o autor e avisa a conversa. Devolve a resposta e as
+-- assinaturas de navegador de quem foi avisado, para a Edge Function mandar
+-- a notificação. Avaliação inexistente: foreign_key_violation (23503).
+create or replace function public.reply_review(
+  p_voter text,
+  p_review uuid,
+  p_origin text,
+  p_comment text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  x public.review_replies;
+  target text;
+  pushes jsonb;
+begin
+  insert into public.review_replies (review_id, comment, origin_state)
+    values (p_review, p_comment, p_origin)
+    returning * into x;
+
+  if p_voter is not null then
+    insert into public.reply_authors (reply_id, review_id, voter)
+      values (x.id, p_review, p_voter);
+  end if;
+
+  insert into public.notifications (voter, review_id, reply_id)
+    select distinct v.voter, p_review, x.id
+    from (
+      select voter from public.review_authors where review_id = p_review
+      union
+      select voter from public.reply_authors where review_id = p_review
+    ) v
+    where v.voter is distinct from p_voter
+  on conflict do nothing;
+
+  select target_state into target from public.reviews where id = p_review;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth)), '[]'::jsonb)
+    into pushes
+    from public.push_subscriptions s
+    join public.notifications n on n.voter = s.voter and n.reply_id = x.id;
+
+  return jsonb_build_object(
+    'reply', jsonb_build_object(
+      'id', x.id, 'review_id', x.review_id, 'origin_state', x.origin_state,
+      'comment', x.comment, 'created_at', x.created_at),
+    'target_state', target,
+    'pushes', pushes
+  );
+end $$;
+
+-- Avisos do aparelho, mais novos primeiro, com o texto da resposta e o estado
+-- da avaliação. p_mark_read marca todos como lidos depois de listar.
+create or replace function public.list_notifications(p_voter text, p_mark_read boolean default false)
+returns table (
+  id uuid,
+  review_id uuid,
+  reply_id uuid,
+  target_state text,
+  origin_state text,
+  comment text,
+  own_review boolean,
+  created_at timestamptz,
+  read boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  return query
+    select n.id, n.review_id, n.reply_id, r.target_state, x.origin_state, x.comment,
+           exists (select 1 from public.review_authors a
+                   where a.review_id = n.review_id and a.voter = p_voter),
+           n.created_at, n.read_at is not null
+    from public.notifications n
+    join public.reviews r on r.id = n.review_id
+    join public.review_replies x on x.id = n.reply_id
+    where n.voter = p_voter
+    order by n.created_at desc
+    limit 30;
+
+  if p_mark_read then
+    update public.notifications set read_at = now()
+      where voter = p_voter and read_at is null;
+  end if;
+end $$;
+
+revoke all on function public.reply_review(text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.reply_review(text, uuid, text, text) to service_role;
+revoke all on function public.list_notifications(text, boolean) from public, anon, authenticated;
+grant execute on function public.list_notifications(text, boolean) to service_role;

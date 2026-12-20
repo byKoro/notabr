@@ -117,8 +117,11 @@ function Distribution({ dist }: { dist: number[] }) {
 export function ReviewItem({
   review,
   onOpenState,
+  openReplies,
 }: {
   review: Review;
+  /** Abre já com as respostas à mostra. */
+  openReplies?: boolean;
   /** No feed geral: mostra o estado avaliado e permite abri-lo no mapa. */
   onOpenState?: (uf: UF) => void;
 }) {
@@ -157,7 +160,7 @@ export function ReviewItem({
           </time>
         </div>
         <p className="mt-1 text-sm leading-snug break-words text-foreground/90">{review.comment}</p>
-        <ReviewActions review={review} />
+        <ReviewActions review={review} defaultOpen={openReplies} />
       </div>
     </li>
   );
